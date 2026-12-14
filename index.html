@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#000000" />
+  <title>Abyssal Wrath</title>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="vignette"></div>
+  <div id="damage-flash"></div>
+  <div id="rage-overlay"></div>
+
+  <div id="hud" class="hidden">
+    <div id="player-bars">
+      <div class="bar-label">VARN</div>
+      <div class="bar hp"><div class="ghost" id="hp-ghost"></div><div class="fill" id="hp-fill"></div></div>
+      <div class="bar rage"><div class="fill" id="rage-fill"></div></div>
+    </div>
+    <div id="wave-info">
+      <div id="wave-label">WAVE I</div>
+      <div id="kills-label">0 SLAIN</div>
+    </div>
+    <div id="boss-bar" class="hidden">
+      <div id="boss-name"></div>
+      <div class="bar boss"><div class="ghost" id="boss-ghost"></div><div class="fill" id="boss-fill"></div></div>
+    </div>
+    <button id="pause-btn" aria-label="Pause">❚❚</button>
+  </div>
+
+  <div id="announce"><div id="announce-title"></div><div id="announce-sub"></div></div>
+
+  <div id="controls" class="hidden">
+    <div id="stick-zone">
+      <div id="stick-base"><div id="stick-knob"></div></div>
+    </div>
+    <div id="buttons">
+      <button class="act" id="btn-rage"><span class="ico">☠</span><span class="lbl">WRATH</span></button>
+      <button class="act" id="btn-heavy"><span class="ico">⚒</span><span class="lbl">CLEAVE</span></button>
+      <button class="act" id="btn-dodge"><span class="ico">⟳</span><span class="lbl">EVADE</span></button>
+      <button class="act big" id="btn-attack"><span class="ico">⚔</span><span class="lbl">STRIKE</span></button>
+    </div>
+  </div>
+
+  <div id="title-screen" class="screen">
+    <div class="title-wrap">
+      <h1>ABYSSAL<br/><span>WRATH</span></h1>
+      <p class="tag">The gods are dead. Something worse ate them.</p>
+      <button id="start-btn" class="menu-btn">DESCEND</button>
+      <p class="best" id="best-label"></p>
+      <div class="howto">
+        <p><b>Left thumb</b> — move &nbsp;·&nbsp; <b>Right drag</b> — turn camera</p>
+        <p><b>STRIKE</b> combo &nbsp;·&nbsp; <b>CLEAVE</b> ground slam &nbsp;·&nbsp; <b>EVADE</b> roll &nbsp;·&nbsp; <b>WRATH</b> when the red bar is full</p>
+        <p class="kb">Keyboard: WASD · J strike · K cleave · Space evade · L wrath · Q/E camera · Esc pause</p>
+      </div>
+      <p class="warn">Headphones recommended. Contains blood, gore and intense horror.</p>
+    </div>
+  </div>
+
+  <div id="death-screen" class="screen hidden">
+    <div class="title-wrap">
+      <h2>YOU HAVE FALLEN</h2>
+      <p class="tag" id="death-quote"></p>
+      <p id="death-stats"></p>
+      <button id="retry-btn" class="menu-btn">RISE AGAIN</button>
+    </div>
+  </div>
+
+  <div id="pause-screen" class="screen hidden">
+    <div class="title-wrap">
+      <h2>THE ABYSS WAITS</h2>
+      <button id="resume-btn" class="menu-btn">RESUME</button>
+      <button id="mute-btn" class="menu-btn small">SOUND: ON</button>
+      <button id="quit-btn" class="menu-btn small">ABANDON</button>
+    </div>
+  </div>
+
+  <div id="rotate-hint"><div>⟲</div><p>Turn your device sideways</p></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

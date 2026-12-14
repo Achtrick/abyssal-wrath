@@ -1,0 +1,8 @@
+{
+  "appId": "com.abyssalwrath.game",
+  "appName": "Abyssal Wrath",
+  "webDir": "dist",
+  "backgroundColor": "#000000",
+  "android": { "backgroundColor": "#000000" },
+  "ios": { "backgroundColor": "#000000", "contentInset": "never" }
+}

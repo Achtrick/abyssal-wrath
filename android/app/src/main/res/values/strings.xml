@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Abyssal Wrath</string>
+    <string name="title_activity_main">Abyssal Wrath</string>
+    <string name="package_name">com.abyssalwrath.game</string>
+    <string name="custom_url_scheme">com.abyssalwrath.game</string>
+</resources>
