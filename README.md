@@ -32,6 +32,16 @@ unlocked by reaching deeper waves.
     burning tears and summons the Hollowed.
   - **The Mother of Maws**: a pulsing mass of mouths. Spits bile, makes tendrils erupt beneath you,
     lunges to devour you and gives birth to her brood.
+  - **Vhorgrath, the Cinder Wyrm**: a fully cinematic, three-phase dragon fight (wave 15, or straight from
+    **FACE THE WYRM** on the title screen). It bites in strings, whips its tail through a full circle, sweeps the
+    arena with fire that leaves burning ground, takes to the sky to strafe, rain fireballs and dive-bomb, and in its
+    last phase sends out shockwave novas and calls down a meteor storm.
+- **Cinematics**: a letterboxed, skippable intro with a slow-motion landing, phase-change cutscenes, and a
+  dynamic camera that shifts angles with the fight. Staggering the wyrm opens an **Execution** (CLEAVE) that
+  plays out as an orbiting slow-motion kill-cam, and the dragon's death gets its own cutscene.
+- **Combos**: *Cinder Crush* (Strike ×5), *Ember Spiral* (Strike, Strike, Cleave), *Riposte* (Evade → Strike),
+  *Reaver's Whirl*, and **Abyss Time**: evade at the last instant and the world slows around you. Glowing blade
+  trails, combo counter, radial-blur slow motion, heat shimmer and HDR fire.
 - **Endless mode**: waves scale forever, and the bosses return stronger. Your best wave is saved.
 
 ## Controls

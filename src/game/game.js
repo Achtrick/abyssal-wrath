@@ -8,6 +8,10 @@ import { Waves } from './waves.js';
 import { HUD } from '../ui/hud.js';
 import { PostFX, detectQuality } from '../engine/postfx.js';
 import { CameraRig } from './camera.js';
+import { Cinematic } from './cinematic.js';
+import { Flames, scorchTexture } from '../engine/flames.js';
+import { Dragon } from '../entities/dragon/dragon.js';
+import { dragonIntro, dragonPhase2, dragonPhase3, dragonExecute, dragonDeath, dragonDive } from './dragonCinematics.js';
 import { damp, rand, pick, roman } from '../utils.js';
 
 const DEATH_QUOTES = [
@@ -35,6 +39,7 @@ export class Game {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 320);
+    this.baseFov = 58;
     this.camYaw = Math.PI;
     this.trauma = 0;
     this.rumble = 0;
@@ -50,6 +55,7 @@ export class Game {
     this.world = this.arena;
     this.postfx = new PostFX(this.renderer, this.scene, this.camera, this.quality);
     this.camRig = new CameraRig(this);
+    this.cine = new Cinematic(this);
 
     this.fx = {
       blood: new Particles(this.scene, { max: 900, size: 0.22, gravity: -16, stick: true, drag: 0.6 }),
@@ -58,6 +64,30 @@ export class Game {
       souls: new Particles(this.scene, { max: 400, size: 0.3, additive: true, gravity: 0.5, drag: 2 }),
       dust: new Particles(this.scene, { max: 500, size: 0.6, gravity: -2, drag: 2.5 }),
     };
+    // volumetric-looking fire and smoke (dragon breath, fireballs, burning ground)
+    this.flames = new Flames(this.scene, { max: 1600, grow: 1.4, gravity: 2.5, drag: 1.6 });
+    this.smoke = new Flames(this.scene, { max: 500, smoke: true, grow: 2.6, gravity: 1.4, drag: 1.2 });
+    this.firePatches = [];
+    this._decalGeo = new THREE.PlaneGeometry(1, 1);
+    this.fireballMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 1.6, 0.4), toneMapped: false });
+    this.fireballMat._shared = true;
+    // one fire light for the dragon's maw, created up front so adding it later never recompiles shaders
+    this.fireLight = new THREE.PointLight(0xff6a1a, 0, 26, 1.6);
+    this.scene.add(this.fireLight);
+    // cinematic state
+    this.timeScale = 1;
+    this.slowT = 0;
+    this.slowScale = 1;
+    this.witchT = 0;
+    this.perfectCd = 0;
+    this.flashV = 0;
+    this.blurV = 0;
+    this.blurT = 0;
+    this.heat = 0;
+    this.lbox = 0;
+    this.slowMood = 0;
+    this.dreadBoost = 0;
+    this.mode = 'waves';
 
     this.player = new Player(this);
     this.waves = new Waves(this);
@@ -94,12 +124,17 @@ export class Game {
     if (this.postfx) this.postfx.setSize(w, h); else this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     // Portrait screens need a wider view.
-    this.camera.fov = w < h ? 72 : 58;
+    this.baseFov = w < h ? 72 : 58;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
+    const ph = h * (this.postfx?.pixelRatio || 1);
+    this.flames?.setViewport(ph, 50);
+    this.smoke?.setViewport(ph, 50);
   }
 
   // ---------------------------------------------------------------------------
-  start() {
+  /** mode: 'waves' (endless descent) or 'wyrm' (straight to the dragon). */
+  start(mode = 'waves') {
     this.audio.init();
     this.clearWorld();
     this.player.reset();
@@ -109,11 +144,17 @@ export class Game {
     this.camYaw = Math.PI;
     this.camRig.reset();
     this.state = 'playing';
+    this.mode = mode;
     this.input.enabled = true;
     this.hud.show(true);
     this.hud.showBoss(null);
     this.hud.setRage(false);
-    this.waves.startNext();
+    this.hud.resetCombo();
+    if (mode === 'wyrm') {
+      this.waves.wave = 15;
+      this.hpScale = 1;
+      this.spawnDragon();
+    } else this.waves.startNext();
   }
 
   clearWorld() {
@@ -127,6 +168,18 @@ export class Game {
     for (const f of this.effects) f.dispose?.();
     this.effects = [];
     for (const k in this.fx) this.fx[k].clear();
+    this.flames.clear();
+    this.smoke.clear();
+    for (const p of this.firePatches) this._killPatch(p);
+    this.firePatches = [];
+    this.fireLight.intensity = 0;
+    this.cine.stop();
+    this.hud.cinematic(false);
+    this.hud.execute(false);
+    document.body.classList.remove('execute');
+    this.slowT = this.witchT = this.slowMo = this.flashV = this.blurV = this.heat = this.lbox = this.slowMood = 0;
+    this.timeScale = 1;
+    this.dreadBoost = 0;
     this.boss = null;
     this.dread = 0;
   }
@@ -236,6 +289,132 @@ export class Game {
 
   shake(amount) { this.trauma = Math.min(1.2, this.trauma + amount); }
 
+  /** Slow time to `scale` for `dur` real seconds. */
+  slowmo(scale, dur) { this.slowScale = Math.min(this.slowT > 0 ? this.slowScale : 1, scale); this.slowT = Math.max(this.slowT, dur); }
+
+  /** Screen flash (impacts, executions). */
+  flash(a = 0.5, color = null) {
+    this.flashV = Math.max(this.flashV, a);
+    this.postfx.grade?.uniforms.uFlashColor.value.set(color ?? 0xffc080);
+  }
+
+  /** Radial zoom blur for `dur` seconds. */
+  blur(a = 0.6, dur = 0.5) { this.blurV = Math.max(this.blurV, a); this.blurT = Math.max(this.blurT, dur); }
+
+  /** Burning ground: flames, a scorch mark that outlives them, damage while it burns. */
+  addFirePatch({ x, z, radius = 2, dur = 4, dmg = 7 }) {
+    if (Math.hypot(x, z) > ARENA_RADIUS + 2) return null;
+    if (this.firePatches.length >= 48) this._killPatch(this.firePatches.shift());
+    const scorchMat = new THREE.MeshBasicMaterial({ map: scorchTexture(), transparent: true, depthWrite: false, opacity: 0, polygonOffset: true, polygonOffsetFactor: -2 });
+    const scorch = new THREE.Mesh(this._decalGeo, scorchMat);
+    scorch.rotation.set(-Math.PI / 2, 0, rand(0, Math.PI * 2));
+    scorch.position.set(x, 0.03 + Math.random() * 0.02, z);
+    scorch.scale.setScalar(radius * 2.6);
+    scorch.renderOrder = 1;
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xff4a08, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+    const glow = new THREE.Mesh(this._discGeo, glowMat);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(x, 0.07, z);
+    glow.scale.setScalar(radius);
+    this.scene.add(scorch, glow);
+    const p = { x, z, radius, dur, dmg, t: 0, scorch, glow, seed: Math.random() * 10 };
+    this.firePatches.push(p);
+    return p;
+  }
+
+  _killPatch(p) {
+    this.scene.remove(p.scorch, p.glow);
+    p.scorch.material.dispose();
+    p.glow.material.dispose();
+  }
+
+  _updatePatches(dt) {
+    const pl = this.player;
+    const V = this._pv || (this._pv = new THREE.Vector3());
+    const U = this._pu || (this._pu = new THREE.Vector3(0, 2.6, 0));
+    for (let i = this.firePatches.length - 1; i >= 0; i--) {
+      const p = this.firePatches[i];
+      p.t += dt;
+      const burning = p.t < p.dur;
+      const fade = burning ? Math.min(1, p.t * 4) : Math.max(0, 1 - (p.t - p.dur) * 1.5);
+      p.glow.material.opacity = fade * (0.4 + Math.sin(this.time * 13 + p.seed) * 0.12);
+      p.scorch.material.opacity = Math.min(0.9, p.t * 3) * Math.max(0, 1 - Math.max(0, p.t - p.dur - 12) / 4);
+      if (burning) {
+        const rate = p.radius * 16 * dt;
+        const n = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
+        for (let k = 0; k < n; k++) {
+          const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * p.radius * 0.85;
+          this.flames.emit(V.set(p.x + Math.sin(a) * r, 0.25, p.z + Math.cos(a) * r), U, 1, { size: 1.1 + p.radius * 0.25, life: 0.75, spread: 0.2, jitter: 0.6 });
+        }
+        if (Math.random() < dt * 2.5) this.smoke.emit(V.set(p.x, 1.4, p.z), U, 1, { size: 2.2, life: 2, spread: p.radius, jitter: 0.4 });
+        if (!pl.dead && Math.hypot(pl.pos.x - p.x, pl.pos.z - p.z) < p.radius * 0.85 + 0.3) pl.takeDamage(p.dmg, p.x, p.z, 2);
+      }
+      if (p.t > p.dur + 16) { this._killPatch(p); this.firePatches.splice(i, 1); }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // The Cinder Wyrm
+
+  /** The dragon flies in (intro cinematic) and lands in front of the camera. */
+  spawnDragon() {
+    const pl = this.player.pos;
+    const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
+    let x = pl.x + fx * 21, z = pl.z + fz * 21;
+    const r = Math.hypot(x, z), max = ARENA_RADIUS - 12;
+    if (r > max) { x *= max / r; z *= max / r; }
+    ({ x, z } = this.arena.nearestFree(x, z, 5));
+    const d = this.spawnEnemy(Dragon, x, z);
+    d.setupIntro(new THREE.Vector3(x, 0, z));
+    this.boss = d;
+    this.audio.setBoss?.(true);
+    this.cine.play(dragonIntro(this, d), { skippable: true, onSkip: () => { d.finishIntro(); this.hud.announce('', '', 0.01); }, onEnd: () => d.finishIntro(), blendOut: 1.3 });
+    return d;
+  }
+
+  cinePhase2(d) { this.cine.play(dragonPhase2(this, d), { onEnd: () => this._cineRelease(d) }); }
+  cinePhase3(d) { this.dreadBoost = 0.25; this.cine.play(dragonPhase3(this, d), { onEnd: () => this._cineRelease(d) }); }
+
+  _cineRelease(d) {
+    d.invulnerable = false;
+    if (d.mode === 'cine') {
+      d.mode = d.alt > 3 ? 'air' : 'ground';
+      if (d.act && d.act.name === 'phaseRoar') d.act = null;
+      d.cool = 0.4;
+    }
+  }
+
+  /** The dive-bomb: a slow-motion look up at the falling wyrm. The player keeps control. */
+  cineDive(d, mark) { this.cine.play(dragonDive(this, d, mark), { lock: false, letterbox: 0.55, blendOut: 0.45 }); }
+
+  cineExecute(d) {
+    this.cine.play(dragonExecute(this, d), { onEnd: () => d.executeEnd(), blendOut: 0.6 });
+  }
+
+  cineDragonDeath(d) {
+    this.cine.play(dragonDeath(this, d), {
+      blendOut: 1.4,
+      onEnd: () => {
+        if (this.mode === 'wyrm' && this.state === 'playing') {
+          setTimeout(() => this.onVictory?.({ kills: this.kills, time: this.time }), 1200);
+        }
+      },
+    });
+  }
+
+  /** Dodged at the very last instant: the world slows, Varn does not. */
+  onPerfectDodge() {
+    if (this.perfectCd > 0 || this.cine.active) return;
+    this.perfectCd = 5;
+    this.witchT = 2.2;
+    this.player.invuln = Math.max(this.player.invuln, 0.35);
+    this.hud.comboName('ABYSS TIME', true);
+    this.audio.slowIn?.();
+    this.camRig.kick(-5);
+    this.blur(0.5, 0.5);
+    this.flash(0.18, 0x80a0ff);
+  }
+
   // ---------------------------------------------------------------------------
   // Events
   onPlayerHit(enemy, dmg, heavy) {
@@ -248,6 +427,8 @@ export class Game {
     this.fx.blood.emit(p, heavy ? 40 : 22, { speed: 7, up: 3, color: 0x7a0000, life: 2.5, spread: 0.4, dir: dir.multiplyScalar(0.6) });
     this.fx.embers.emit(p, 6, { speed: 5, up: 1, color: 0xffa040, life: 0.25 });
     this.audio.hit(heavy);
+    this.hud.hit();
+    this.camRig.kick(heavy ? 1.6 : 0.5);
     pl.addRage(dmg * 0.55);
     if (pl.raging > 0) pl.heal(dmg * 0.1);
     navigator.vibrate?.(heavy ? 30 : 12);
@@ -272,6 +453,8 @@ export class Game {
   }
 
   onPlayerDeath() {
+    this.cine.stop();
+    this.witchT = 0;
     this.state = 'dead';
     this.input.enabled = false;
     this.slowMo = 2.5;
@@ -296,7 +479,7 @@ export class Game {
       this.arena.lightning(1.5);
       this.audio.roar(0.4, 3);
       this.audio.victory();
-      this.hud.announce(`${e.name.replace(/^THE /, '')} IS SLAIN`, 'The abyss shudders. It will send worse.', 4);
+      if (!e.cinematicDeath) this.hud.announce(e.slainTitle || `${e.name.replace(/^THE /, '')} IS SLAIN`, 'The abyss shudders. It will send worse.', 4);
       this.hud.showBoss(null);
       this.player.heal(60);
       this.boss = null;
@@ -332,7 +515,7 @@ export class Game {
     for (const e of this.enemies) {
       if (e.dead || e.state === 'spawn') continue;
       const dx = e.pos.x - p.x, dz = e.pos.z - p.z, d = Math.hypot(dx, dz);
-      if (d < 6 + e.radius) {
+      if (d < 6 + e.radius && !e.untargetable) {
         e.takeHit(20, new THREE.Vector3(dx / (d || 1), 0, dz / (d || 1)), 18, true);
       }
     }
@@ -353,12 +536,7 @@ export class Game {
     this.last = now;
 
     if (this.state === 'playing' || this.state === 'dead') {
-      let scale = 1;
-      if (this.slowMo > 0) { this.slowMo -= dt; scale = 0.3; }
-      let sdt = dt * scale;
-      if (this.hitStop > 0) { this.hitStop -= dt; sdt = 0; }
-      if (sdt > 0) this._simulate(sdt);
-      this.hud.update(dt, this.player, this.boss, this.waves.wave, this.kills);
+      this.step(dt);
     } else if (this.state === 'title') {
       // slow cinematic orbit behind the title screen
       this.camYaw += dt * 0.08;
@@ -369,36 +547,78 @@ export class Game {
     const pl = this.player;
     this.postfx.render(dt, {
       dread: this.dread,
-      rage: pl.raging > 0 ? 1 : 0,
-      hurt: this.state === 'playing' && !pl.dead ? Math.max(0, 1 - pl.hp / pl.maxHp / 0.3) : 0,
+      rage: pl.raging > 0 ? 1 - this.lbox : 0,
+      hurt: this.state === 'playing' && !pl.dead ? Math.max(0, 1 - pl.hp / pl.maxHp / 0.3) * (1 - this.lbox) : 0,
+      slow: this.slowMood,
+      blur: this.blurV + this.slowMood * 0.12,
+      flash: this.flashV,
+      letterbox: this.lbox,
+      heat: Math.min(1, this.heat),
+      fire: Math.min(1, this.firePatches.reduce((n, p) => n + (p.t < p.dur ? 0.08 : 0), 0)),
     });
+  }
+
+  /** One frame of gameplay at real-time `dt` (cinematics, slow motion, hit-stop). Also used by the test bots. */
+  step(dt) {
+    if (this.cine.active) this.cine.update(dt);
+    let scale = 1;
+    if (this.slowMo > 0) { this.slowMo -= dt; scale = 0.3; }
+    if (this.slowT > 0) {
+      this.slowT -= dt;
+      scale = Math.min(scale, this.slowScale);
+      if (this.slowT <= 0) { this.slowScale = 1; this.audio.slowOut?.(); }
+    }
+    if (this.cine.active) scale = this.cine.timeScale;
+    this.timeScale = scale;
+    let sdt = dt * scale;
+    if (this.hitStop > 0) { this.hitStop -= dt; sdt = 0; }
+    if (sdt > 0) this._simulate(sdt);
+    this.hud.update(dt, this.player, this.boss, this.waves.wave, this.kills);
+    // cinematic grading: slow motion drains colour, impacts flash, cinematics get letterboxed
+    const slowWant = Math.max(scale < 0.95 ? Math.min(1, (1 - scale) * 1.3) : 0, this.witchT > 0 ? 0.7 : 0);
+    this.slowMood = damp(this.slowMood, slowWant, 6, dt);
+    this.lbox = damp(this.lbox, this.cine.letterbox, 3.5, dt);
+    this.flashV = Math.max(0, this.flashV - dt * 2.8);
+    this.blurT -= dt;
+    if (this.blurT <= 0) this.blurV = Math.max(0, this.blurV - dt * 2.5);
   }
 
   _simulate(dt) {
     const pl = this.player;
+    this.time += dt;
+    pl.locked = this.cine.locked;
+    if (pl.locked) pl.invuln = Math.max(pl.invuln, 0.25);
     pl.update(dt, this.input, this.camYaw);
     this.input.endFrame();
 
-    for (const e of this.enemies) e.update(dt);
+    // Abyss Time: everything but Varn moves at a crawl
+    const edt = this.witchT > 0 ? dt * 0.3 : dt;
+    if (this.witchT > 0) this.witchT -= dt;
+    this.perfectCd = Math.max(0, this.perfectCd - dt);
+    for (const e of this.enemies) e.update(edt);
     this._separate();
     // static world obstacles (pillars, rocks, walls, lava) push everyone out
     const world = this.arena;
     if (!pl.dead) world.resolveCollision(pl.pos, 0.45);
-    for (const e of this.enemies) if (!e.dead && e.state !== 'spawn') world.resolveCollision(e.pos, e.radius);
+    for (const e of this.enemies) if (!e.dead && e.state !== 'spawn' && !e.noCollide) world.resolveCollision(e.pos, e.radius);
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       if (this.enemies[i].remove) { this.enemies[i].dispose(); this.enemies.splice(i, 1); }
     }
 
-    this._updateProjectiles(dt);
-    this._updateHazards(dt);
+    this._updateProjectiles(edt);
+    this._updateHazards(edt);
+    this._updatePatches(edt);
     for (let i = this.effects.length - 1; i >= 0; i--) {
       if (!this.effects[i].update(dt)) { this.effects[i].dispose(); this.effects.splice(i, 1); }
     }
     for (const k in this.fx) this.fx[k].update(dt);
+    this.flames.update(edt);
+    this.smoke.update(edt);
+    this.heat = Math.max(0, this.heat - dt * 3);
 
     if (this.state === 'playing') this.waves.update(dt);
 
-    this.dread = damp(this.dread, this.boss ? 1 : 0, 1.5, dt);
+    this.dread = damp(this.dread, this.boss ? 1 + this.dreadBoost : 0, 1.5, dt);
     this.arena.update(dt, this.time, this.fx.embers, this.dread);
     this.arena.followShadow(pl.pos);
     const alive = this.enemies.filter((e) => !e.dead).length;
@@ -416,10 +636,10 @@ export class Game {
     const pl = this.player;
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
-      if (a.dead || a.state === 'spawn') continue;
+      if (a.dead || a.state === 'spawn' || a.noCollide) continue;
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (b.dead || b.state === 'spawn') continue;
+        if (b.dead || b.state === 'spawn' || b.noCollide) continue;
         const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
         const d = Math.hypot(dx, dz), min = a.radius + b.radius;
         if (d < min && d > 0.0001) {

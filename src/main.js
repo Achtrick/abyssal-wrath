@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const game = new Game($('game'));
 window.__game = game; // handy for debugging in devtools
 
-const screens = { title: $('title-screen'), death: $('death-screen'), pause: $('pause-screen') };
+const screens = { title: $('title-screen'), death: $('death-screen'), pause: $('pause-screen'), victory: $('victory-screen') };
 const showScreen = (name) => {
   for (const [k, el] of Object.entries(screens)) el.classList.toggle('hidden', k !== name);
 };
@@ -68,6 +68,7 @@ const assetsReady = preloadAssets((f) => {
   ready = true;
   $('loading').classList.add('done');
   $('start-btn').disabled = false;
+  $('wyrm-btn').disabled = false;
 });
 
 async function lockLandscape() {
@@ -79,17 +80,23 @@ async function lockLandscape() {
 }
 lockLandscape();
 
-async function begin() {
+let lastMode = 'waves';
+async function begin(mode = lastMode) {
+  lastMode = mode;
   game.audio.init(); // must run inside the user gesture for iOS
   game.audio.uiClick?.();
   if (!ready) await assetsReady;
   game.player.applySkin(selectedSkin);
   showScreen(null);
-  game.start();
+  game.start(mode);
 }
 
-$('start-btn').addEventListener('click', begin);
-$('retry-btn').addEventListener('click', begin);
+$('start-btn').addEventListener('click', () => begin('waves'));
+$('wyrm-btn').addEventListener('click', () => begin('wyrm'));
+$('retry-btn').addEventListener('click', () => begin());
+$('again-btn').addEventListener('click', () => begin('wyrm'));
+$('skip-btn').addEventListener('click', () => game.cine.skip());
+$('skip-btn').addEventListener('pointerdown', (e) => e.stopPropagation());
 
 const togglePause = () => {
   if (game.state === 'playing') { game.pause(true); showScreen('pause'); }
@@ -102,6 +109,25 @@ $('mute-btn').addEventListener('click', () => {
   game.audio.setMuted(!game.audio.muted);
   $('mute-btn').textContent = `SOUND: ${game.audio.muted ? 'OFF' : 'ON'}`;
 });
+const toTitle = () => {
+  game.clearWorld();
+  game.player.reset();
+  game.state = 'title';
+  game.input.enabled = false;
+  game.hud.show(false);
+  refreshBest();
+  showScreen('title');
+};
+$('home-btn').addEventListener('click', () => { game.audio.uiClick?.(); toTitle(); });
+game.onVictory = ({ kills, time }) => {
+  const m = Math.floor(time / 60), s = Math.floor(time % 60);
+  $('victory-stats').innerHTML = `Slain in ${m}:${String(s).padStart(2, '0')} &nbsp;·&nbsp; ${kills} slain`;
+  localStorage.setItem('aw-wyrm', '1');
+  game.state = 'title';
+  game.input.enabled = false;
+  game.hud.show(false);
+  showScreen('victory');
+};
 $('quit-btn').addEventListener('click', () => {
   game.pause(false);
   game.clearWorld();

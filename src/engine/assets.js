@@ -25,6 +25,7 @@ export const MODEL_DEFS = {
   wraith: { file: 'wraith_horror.glb', height: 2.7 },
   colossus: { file: 'colossus_werewolf.glb', height: 9.2 },
   maws: { file: 'maws_kraken.glb', height: 6.2 },
+  dragon: { file: '../dragon/dragon.glb' },   // static sculpt: auto-rigged at runtime (entities/dragon/rig.js)
 };
 
 const cache = new Map();
@@ -93,6 +94,9 @@ function prepare(gltf, def) {
 }
 
 export function hasModel(name) { return cache.has(name); }
+
+/** The loaded glTF scene itself (not a clone): for code that builds its own meshes from the source data. */
+export function getSource(name) { return cache.get(name)?.scene || null; }
 
 /**
  * Returns a new, independent instance of a loaded model:

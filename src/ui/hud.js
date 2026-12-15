@@ -10,7 +10,12 @@ export class HUD {
       bossBar: $('boss-bar'), bossName: $('boss-name'), bossFill: $('boss-fill'), bossGhost: $('boss-ghost'),
       announce: $('announce'), annTitle: $('announce-title'), annSub: $('announce-sub'),
       vignette: $('vignette'), flash: $('damage-flash'), rage: $('rage-overlay'),
+      combo: $('combo'), comboN: $('combo-n'), comboName: $('combo-name'), exec: $('execute-prompt'), skip: $('skip-btn'),
     };
+    this.comboT = 0;
+    this.hits = 0;
+    this.nameT = 0;
+    this._hidden = false;
     this.hpGhost = 1;
     this.bossGhost = 1;
     this.annT = 0;
@@ -21,6 +26,44 @@ export class HUD {
     this.el.hud.classList.toggle('hidden', !on);
     this.el.controls.classList.toggle('hidden', !on);
   }
+
+  /** Cinematic mode: HUD and controls slide away; an optional skip button appears. */
+  cinematic(on, skippable = false) {
+    document.body.classList.toggle('cinematic', on);
+    this.el.skip?.classList.toggle('hidden', !(on && skippable));
+  }
+
+  /** Register a landed hit for the combo counter. */
+  hit() {
+    this.hits++;
+    this.comboT = 2.4;
+    if (!this.el.combo) return;
+    this.el.comboN.textContent = this.hits;
+    this.el.combo.classList.toggle('show', this.hits >= 3);
+    this.el.combo.classList.remove('bump');
+    void this.el.combo.offsetWidth;
+    this.el.combo.classList.add('bump');
+  }
+
+  resetCombo() {
+    this.hits = 0;
+    this.comboT = 0;
+    this.el.combo?.classList.remove('show');
+  }
+
+  /** Big stylised name of a combo / technique. */
+  comboName(text, hot = false) {
+    const el = this.el.comboName;
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('hot', hot);
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    this.nameT = 1.6;
+  }
+
+  execute(on) { this.el.exec?.classList.toggle('show', on); }
 
   announce(title, sub = '', dur = 2.5, boss = false) {
     this.el.annTitle.textContent = title;
@@ -64,6 +107,14 @@ export class HUD {
       this.bossGhost = this.bossGhost > b ? Math.max(b, this.bossGhost - dt * 0.25) : b;
       this._set('boss', b.toFixed(3), (v) => (this.el.bossFill.style.transform = `scaleX(${v})`));
       this._set('bossg', this.bossGhost.toFixed(3), (v) => (this.el.bossGhost.style.transform = `scaleX(${v})`));
+    }
+    if (this.comboT > 0) {
+      this.comboT -= dt;
+      if (this.comboT <= 0) this.resetCombo();
+    }
+    if (this.nameT > 0) {
+      this.nameT -= dt;
+      if (this.nameT <= 0) this.el.comboName?.classList.remove('show');
     }
     if (this.annT > 0) {
       this.annT -= dt;

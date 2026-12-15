@@ -147,6 +147,38 @@ h2 { font-size: clamp(30px, 6vw, 60px); letter-spacing: 8px; color: #b3170d; fon
   #title-screen h1 span { letter-spacing: 14px; }
   #title-screen .kb, #title-screen .warn { display: none; }
   .skin-title { margin-bottom: 4px; }
+  #start-btn, #wyrm-btn { display: inline-block; width: auto; min-width: 0; margin: 6px 6px 0; padding: 10px 22px; font-size: 16px; letter-spacing: 5px; }
 }
 
 .credits { margin-top: 8px; font-size: 9px; color: #5e4a3e; letter-spacing: .5px; line-height: 1.5; max-width: 620px; margin-left: auto; margin-right: auto; }
+
+/* --- combos, execution, cinematics ------------------------------------------ */
+#combo { position: fixed; right: 4.5vw; top: 30%; text-align: right; pointer-events: none; opacity: 0; transition: opacity .25s;
+  font-family: inherit; color: #ffd9a0; text-shadow: 0 0 12px #000, 0 0 18px #ff4a10; }
+#combo.show { opacity: 1; }
+#combo-n { display: block; font-size: clamp(34px, 6vw, 64px); line-height: 1; letter-spacing: 2px; }
+#combo .lbl { font-size: clamp(10px, 1.4vw, 14px); letter-spacing: 6px; color: #c98f5a; }
+#combo.bump #combo-n { animation: bump .18s ease-out; }
+@keyframes bump { 0% { transform: scale(1.45); color: #fff; } 100% { transform: scale(1); } }
+#combo-name { position: fixed; left: 0; right: 0; top: 63%; text-align: center; pointer-events: none; opacity: 0;
+  font-size: clamp(18px, 3.6vw, 38px); letter-spacing: 9px; color: #f2dcb8; text-shadow: 0 0 14px #000, 0 0 24px #a01a00; }
+#combo-name.hot { color: #ffb347; text-shadow: 0 0 14px #000, 0 0 30px #ff3a00; }
+#combo-name.show { animation: cname 1.6s ease-out forwards; }
+@keyframes cname { 0% { opacity: 0; transform: scale(1.6); letter-spacing: 30px; } 12% { opacity: 1; transform: scale(1); letter-spacing: 9px; }
+  75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
+#execute-prompt { position: fixed; left: 50%; top: 56%; transform: translateX(-50%); pointer-events: none; opacity: 0;
+  font-size: clamp(16px, 3vw, 30px); letter-spacing: 8px; color: #fff1d0; text-shadow: 0 0 10px #000, 0 0 26px #ff2200; transition: opacity .2s; }
+#execute-prompt .k { border: 2px solid #ff5a1a; padding: 2px 10px; margin-right: 8px; border-radius: 4px; font-size: .7em; vertical-align: middle; }
+#execute-prompt.show { opacity: 1; animation: execp .5s ease-in-out infinite alternate; }
+@keyframes execp { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.08); } }
+body.execute #btn-heavy { box-shadow: 0 0 0 3px #ff5a1a, 0 0 30px #ff3a00; animation: execp2 .5s infinite alternate; }
+@keyframes execp2 { to { transform: scale(1.12); } }
+body.cinematic #hud, body.cinematic #controls, body.cinematic #combo, body.cinematic #execute-prompt, body.cinematic #rage-overlay, body.cinematic #vignette { opacity: 0 !important; pointer-events: none !important; }
+#hud, #controls { transition: opacity .5s; }
+#skip-btn { position: fixed; right: 3vw; bottom: 16%; z-index: 30; background: rgba(0,0,0,.35); color: #d8c2a0; border: 1px solid #5a3a2a;
+  font: inherit; font-size: 13px; letter-spacing: 4px; padding: 8px 16px; border-radius: 3px; }
+#skip-btn.hidden { display: none; }
+.menu-btn.wyrm { background: linear-gradient(180deg, #5a1406, #2a0602); border-color: #ff5a1a; color: #ffd0a0; box-shadow: 0 0 24px rgba(255,80,20,.35); }
+.howto .combos { color: #b9875a; font-size: .92em; }
+.howto .combos i { color: #ffb070; font-style: normal; }
+h2.gold { color: #ffb347; text-shadow: 0 0 30px #ff3a00; }

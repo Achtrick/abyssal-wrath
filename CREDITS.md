@@ -199,6 +199,7 @@ procedural parts (helms, horns, eyes, cape, weapon, tombstone, maws).
 | `gravebound_orc.glb` | The Gravebound (walk/idle/run/attack/hurt clips) | Orc Cook | founden-bot / Almighty | CC0 1.0 | https://github.com/founden-bot/free-rigged-game-characters (`orc-cook/orc-cook.glb`) |
 | `wraith_horror.glb` | The Shriekwraith (static sculpt, animated procedurally) | Horror Monster, decimated from 300k to 12k triangles | Grab3D | CC0 1.0 | https://grab3d.com/models/creatures/horror-monster/ (mirror: https://github.com/oosawak/cc0-monsters, `files/grab3d/horror-monster/`) |
 | `colossus_werewolf.glb` | The Weeping Colossus (walk/run clips, attacks layered procedurally) | Werewolf (rigged), decimated from 298k to 12k triangles | Grab3D | CC0 1.0 | https://grab3d.com/models/creatures/werewolf/ (mirror: https://github.com/oosawak/cc0-monsters, `files/grab3d/werewolf/rigged/`) |
+| `dragon/dragon.glb` | Vhorgrath, the Cinder Wyrm (static sculpt, auto-rigged in code with 40+ procedural bones) | Red Dragon (AI-assisted, generated with Meshy and cleaned up by Grab3D) | Grab3D | CC0 1.0 | https://grab3d.com/models/creatures/dragon/ (mirror: https://github.com/oosawak/cc0-monsters, `grab3d/dragon/preview.glb`) |
 | `maws_kraken.glb` | The Mother of Maws (static sculpt; tentacles writhe in a vertex shader) | Kraken, decimated from 300k to 15k triangles | Grab3D | CC0 1.0 | https://grab3d.com/models/creatures/kraken/ (mirror: https://github.com/oosawak/cc0-monsters, `files/grab3d/kraken/`) |
 
 Licence text: https://creativecommons.org/publicdomain/zero/1.0/

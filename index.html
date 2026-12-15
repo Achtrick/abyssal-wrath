@@ -32,6 +32,10 @@
   </div>
 
   <div id="announce"><div id="announce-title"></div><div id="announce-sub"></div></div>
+  <div id="combo"><span id="combo-n">0</span><span class="lbl">HITS</span></div>
+  <div id="combo-name"></div>
+  <div id="execute-prompt"><span class="k">CLEAVE</span> EXECUTE</div>
+  <button id="skip-btn" class="hidden">SKIP ▸</button>
 
   <div id="controls" class="hidden">
     <div id="stick-zone">
@@ -58,10 +62,12 @@
         <div id="skin-picker" class="skin-picker" role="radiogroup" aria-label="Choose your armour"></div>
       </div>
       <button id="start-btn" class="menu-btn" disabled>DESCEND</button>
+      <button id="wyrm-btn" class="menu-btn wyrm" disabled>FACE THE WYRM</button>
       <p class="best" id="best-label"></p>
       <div class="howto">
         <p><b>Left thumb</b> — move &nbsp;·&nbsp; <b>Right drag</b> — turn camera</p>
         <p><b>STRIKE</b> combo &nbsp;·&nbsp; <b>CLEAVE</b> ground slam &nbsp;·&nbsp; <b>EVADE</b> roll &nbsp;·&nbsp; <b>WRATH</b> when the red bar is full</p>
+        <p class="combos">Strike ×5 <i>Cinder Crush</i> · Strike, Strike, Cleave <i>Ember Spiral</i> · Evade → Strike <i>Riposte</i> · Evade at the last instant <i>Abyss Time</i></p>
         <p class="kb">Keyboard: WASD · J strike · K cleave · Space evade · L wrath · Q/E camera · Esc pause</p>
       </div>
       <p class="warn">Headphones recommended. Contains blood, gore and intense horror.</p>
@@ -75,6 +81,16 @@
       <p class="tag" id="death-quote"></p>
       <p id="death-stats"></p>
       <button id="retry-btn" class="menu-btn">RISE AGAIN</button>
+    </div>
+  </div>
+
+  <div id="victory-screen" class="screen hidden">
+    <div class="title-wrap">
+      <h2 class="gold">THE WYRM IS SLAIN</h2>
+      <p class="tag" id="victory-quote">Its fire goes out. Yours does not.</p>
+      <p id="victory-stats"></p>
+      <button id="again-btn" class="menu-btn">FACE IT AGAIN</button>
+      <button id="home-btn" class="menu-btn small">RETURN</button>
     </div>
   </div>
 

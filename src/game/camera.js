@@ -23,6 +23,37 @@ export class CameraRig {
     this.shoulder = 0.55;
     this._desired = new THREE.Vector3();
     this._from = new THREE.Vector3();
+    // dynamic angle shifts ("beats"): offsets eased in and out on top of the follow camera
+    this.beatCur = { dist: 0, height: 0, side: 0, fov: 0, lookY: 0 };
+    this.beatWant = { dist: 0, height: 0, side: 0, fov: 0, lookY: 0 };
+    this.beatT = 0;
+    this.beatRate = 2.5;
+    // hand-off from a cinematic
+    this.blendT = 0;
+    this.blendDur = 1;
+    this.blendPos = new THREE.Vector3();
+    this.blendQuat = new THREE.Quaternion();
+    this.blendFov = 58;
+    this.fovKick = 0;
+  }
+
+  /** Shift the framing for a while: {dist, height, side, fov, lookY} in metres / degrees. */
+  beat(p, dur = 2, rate = 2.5) {
+    for (const k in this.beatWant) this.beatWant[k] = p[k] || 0;
+    this.beatT = dur;
+    this.beatRate = rate;
+  }
+
+  /** Quick FOV punch (impacts, dashes). Positive = wider. */
+  kick(deg) { this.fovKick = Math.max(-12, Math.min(14, this.fovKick + deg)); }
+
+  /** Start from the camera's current pose and ease into the gameplay camera. */
+  blendFrom(cam, dur = 0.9) {
+    this.blendPos.copy(cam.position);
+    this.blendQuat.copy(cam.quaternion);
+    this.blendFov = cam.fov;
+    this.blendDur = Math.max(0.01, dur);
+    this.blendT = dur;
   }
 
   reset() {
@@ -32,13 +63,28 @@ export class CameraRig {
     this.framing = 0;
     this.curLen = 7;
     this.sinceDrag = 10;
+    this.blendT = 0;
+    this.beatT = 0;
+    for (const k in this.beatWant) this.beatWant[k] = this.beatCur[k] = 0;
   }
 
   update(dt) {
     const g = this.g, cam = g.camera, pl = g.player;
     const t = performance.now() / 1000;
 
+    const baseFov = g.baseFov || 58;
+    if (g.cine?.active) {
+      g.cine.apply(cam);
+      this._shake(cam, dt, t);
+      // keep the follow camera tracking underneath so the hand-off starts from a sensible place
+      this.pivot.set(pl.pos.x, 1.6, pl.pos.z);
+      this.look.set(pl.pos.x + Math.sin(g.camYaw) * 2.4, 1.75, pl.pos.z + Math.cos(g.camYaw) * 2.4);
+      this.curLen = 7;
+      return;
+    }
+
     if (g.state === 'title') {
+      if (cam.fov !== baseFov) { cam.fov = baseFov; cam.updateProjectionMatrix(); }
       // slow cinematic orbit around the ritual circle
       const d = 19, fx = Math.sin(g.camYaw), fz = Math.cos(g.camYaw);
       cam.position.set(-fx * d, 4.2, -fz * d);
@@ -82,9 +128,14 @@ export class CameraRig {
     this.framing = damp(this.framing, want, 1.4, dt);
     const fr = this.framing;
     const bossExtra = boss ? Math.max(0, (boss.height || 6) - 6) * 0.35 : 0;
-    const dist = 6.3 + fr * (4.8 + bossExtra);
-    const height = 3.1 + fr * (2.5 + bossExtra * 0.5);
-    const shoulder = this.shoulder * (1 - fr * 0.7);
+    // beats ease toward their target while active, then back to neutral
+    this.beatT -= dt;
+    const bk = 1 - Math.exp(-(this.beatT > 0 ? this.beatRate : 1.6) * dt);
+    for (const k in this.beatCur) this.beatCur[k] += ((this.beatT > 0 ? this.beatWant[k] : 0) - this.beatCur[k]) * bk;
+    const B = this.beatCur;
+    const dist = 6.3 + fr * (4.8 + bossExtra) + B.dist;
+    const height = 3.1 + fr * (2.5 + bossExtra * 0.5) + B.height;
+    const shoulder = this.shoulder * (1 - fr * 0.7) + B.side;
 
     const fx = Math.sin(g.camYaw), fz = Math.cos(g.camYaw);
     const rx = -Math.cos(g.camYaw), rz = Math.sin(g.camYaw); // camera right (matches Player._moveDir)
@@ -97,9 +148,10 @@ export class CameraRig {
 
     // look target: a little ahead of the player, leaning toward the threat
     V.set(this.pivot.x + fx * 2.4, 1.75, this.pivot.z + fz * 2.4);
+    V.y += B.lookY;
     if (threat) {
       const k = (boss ? 0.38 : 0.25) * fr;
-      const ty = Math.min((threat.height || 3) * 0.45, 4.5);
+      const ty = threat.camFocusY ?? Math.min((threat.height || 3) * 0.45, 4.5);
       V.x += (threat.pos.x - V.x) * k;
       V.y += (ty - V.y) * k;
       V.z += (threat.pos.z - V.z) * k;
@@ -122,14 +174,35 @@ export class CameraRig {
       if (cam.position.y < gh) cam.position.y = gh;
     }
 
-    // ---- trauma-based shake (+ continuous rumble during boss reveals) ----------------
+    cam.lookAt(this.look);
+
+    // ---- field of view: base + beat + impact kicks --------------------------------------
+    this.fovKick *= Math.exp(-5 * dt);
+    let fov = baseFov + B.fov + this.fovKick;
+
+    // ---- ease out of a cinematic --------------------------------------------------------
+    if (this.blendT > 0) {
+      this.blendT -= dt;
+      const b = 1 - Math.max(0, this.blendT) / this.blendDur;
+      const e = b * b * (3 - 2 * b);
+      cam.position.lerpVectors(this.blendPos, cam.position, e);
+      cam.quaternion.slerpQuaternions(this.blendQuat, cam.quaternion, e);
+      fov = this.blendFov + (fov - this.blendFov) * e;
+    }
+    if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+    this._shake(cam, dt, t);
+  }
+
+  /** Trauma-based shake (+ continuous rumble during boss reveals). */
+  _shake(cam, dt, t) {
+    const g = this.g;
     if (g.rumble > 0) { g.rumble -= dt; g.trauma = Math.max(g.trauma, 0.45); }
     g.trauma = Math.max(0, g.trauma - dt * 1.6);
     const s = g.trauma * g.trauma;
+    if (s < 1e-4) return;
     cam.position.x += Math.sin(t * 61) * s * 0.5;
     cam.position.y += Math.sin(t * 47 + 1) * s * 0.4;
     cam.position.z += Math.sin(t * 53 + 2) * s * 0.5;
-    cam.lookAt(this.look);
     cam.rotateZ(Math.sin(t * 37) * s * 0.04);
   }
 }

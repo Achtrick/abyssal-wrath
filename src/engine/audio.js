@@ -881,6 +881,91 @@ export class Audio {
     this._bellSynth();
   }
 
+  // ---------- the Cinder Wyrm ------------------------------------------------------
+  /** Colossal dragon roar: re-pitched roars layered with a sub drop and distant boom. k 0.5..1.5 */
+  dragonRoar(k = 1, dur = 2.6) {
+    const ok = this._play('roar', { vol: 1, rate: rnd(0.46, 0.52), wet: 0.8, lowpass: 4200, maxVoices: 3, cooldown: 0 });
+    if (ok) {
+      this._play('growlBig', { vol: 0.9, rate: rnd(0.45, 0.52), wet: 0.75, lowpass: 1500, delay: 0.06, maxLen: dur, cooldown: 0 });
+      this._play('roar', { vol: 0.55, rate: rnd(0.36, 0.4), wet: 0.9, lowpass: 1200, delay: 0.12, cooldown: 0 });
+      if (k > 0.8) { this._play('subdrop', { vol: 0.8 * k, wet: 0.3 }); this._play('boomDist', { vol: 0.6 * k, rate: 0.75, wet: 0.6, delay: 0.1 }); }
+      this._tone({ type: 'sine', f0: 48, f1: 30, dur: dur * 0.9, gain: 0.35 * k, attack: 0.25, wet: 0.4 });
+      this.duck(0.65, Math.min(2.5, dur), 1.4);
+      return;
+    }
+    this.roar(0.4, dur);
+  }
+
+  /** A great leathery wingbeat. k = strength */
+  wingFlap(k = 1) {
+    const ok = this._play('swingHeavy', { vol: 0.75 * k, rate: rnd(0.3, 0.38), lowpass: 1100, wet: 0.35, cooldown: 0.12, maxVoices: 2 });
+    if (ok) {
+      this._play('cloth', { vol: 0.6 * k, rate: rnd(0.35, 0.45), lowpass: 2000, wet: 0.25, cooldown: 0.1 });
+      this._tone({ type: 'sine', f0: 70, f1: 32, dur: 0.35, gain: 0.3 * k, wet: 0.2 });
+      return;
+    }
+    this._noise({ dur: 0.45, type: 'lowpass', f0: 600, f1: 120, gain: 0.35 * k, attack: 0.08, wet: 0.3 });
+    this._tone({ type: 'sine', f0: 70, f1: 32, dur: 0.35, gain: 0.35 * k, wet: 0.2 });
+  }
+
+  /** Roaring torrent of fire lasting `dur` seconds. */
+  fireBreath(dur = 2.4) {
+    let t = 0;
+    let any = false;
+    while (t < dur) {
+      any = this._play('fireBurst', { vol: 0.8, rate: rnd(0.5, 0.62), wet: 0.4, delay: t, maxLen: 1.4, cooldown: 0, maxVoices: 6 }) || any;
+      t += 0.55;
+    }
+    this._play('ambFire', { vol: 0.7, rate: 1.4, wet: 0.3, maxLen: dur + 0.3, attack: 0.15, cooldown: 0 });
+    // the roar of the torrent itself (always: gives the burst a continuous body)
+    this._noise({ dur, type: 'bandpass', f0: 600, f1: 350, q: 0.6, gain: any ? 0.22 : 0.4, attack: 0.12, wet: 0.35 });
+    this._noise({ dur, type: 'lowpass', f0: 260, f1: 160, gain: any ? 0.25 : 0.4, attack: 0.1, wet: 0.2 });
+  }
+
+  /** Inhale before the breath: rising, sucking rush. */
+  fireInhale(dur = 0.9) {
+    this._noise({ dur, type: 'bandpass', f0: 250, f1: 1600, q: 1.2, gain: 0.3, attack: dur * 0.8, wet: 0.4 });
+    this._play('breath', { vol: 0.8, rate: 0.5, wet: 0.5, cooldown: 0 });
+  }
+
+  fireball() {
+    if (this._play('fireBurst', { vol: 0.75, rate: rnd(0.75, 0.95), wet: 0.4, maxLen: 1.2, cooldown: 0.05 })) {
+      this._play('bolt', { vol: 0.35, rate: rnd(0.45, 0.6), wet: 0.4, cooldown: 0 });
+      return;
+    }
+    this._noise({ dur: 0.6, type: 'bandpass', f0: 300, f1: 900, q: 1, gain: 0.35, wet: 0.4 });
+  }
+
+  /** Time bends: heavy whoosh down into slow motion. */
+  slowIn() {
+    this._tone({ type: 'sine', f0: 220, f1: 45, dur: 0.9, gain: 0.4, wet: 0.6 });
+    this._noise({ dur: 0.9, type: 'lowpass', f0: 4000, f1: 300, gain: 0.25, attack: 0.02, wet: 0.7 });
+    this._play('cymbalSwell', { vol: 0.35, rate: 0.6, wet: 0.9, maxLen: 2.2, cooldown: 0 });
+    this.duck(0.75, 0.8, 1.0);
+  }
+
+  slowOut() {
+    this._noise({ dur: 0.45, type: 'bandpass', f0: 300, f1: 2400, q: 1, gain: 0.18, attack: 0.3, wet: 0.5 });
+  }
+
+  /** The killing blow of an execution: ringing steel, a wet impact, a deep boom. */
+  execute() {
+    this._play('blade', { vol: 0.9, rate: rnd(0.6, 0.7), wet: 0.7, cooldown: 0 });
+    this._play('swingMetal', { vol: 0.7, rate: 0.6, wet: 0.7, cooldown: 0 });
+    this._play('flesh', { vol: 0.9, rate: 0.55, wet: 0.4, cooldown: 0 });
+    this._play('boomDist', { vol: 0.9, rate: 0.7, wet: 0.6, cooldown: 0, delay: 0.03 });
+    this._tone({ type: 'sine', f0: 110, f1: 28, dur: 1.2, gain: 0.6, wet: 0.5 });
+    this.duck(0.8, 0.6, 1.5);
+  }
+
+  dragonDeath() {
+    this._play('roar', { vol: 1, rate: 0.38, wet: 0.9, lowpass: 2500, cooldown: 0 });
+    this._play('death', { vol: 0.9, rate: 0.45, wet: 0.8, delay: 0.4, cooldown: 0 });
+    this._play('rumble', { vol: 0.9, rate: 0.7, wet: 0.6, delay: 1.6, maxLen: 4, cooldown: 0 });
+    this._play('boomDist', { vol: 1, rate: 0.6, wet: 0.7, delay: 2.2, cooldown: 0 });
+    this._tone({ type: 'sine', f0: 60, f1: 22, dur: 4, gain: 0.5, attack: 0.3, wet: 0.6 });
+  }
+
   victory() {
     this.setBoss(false);
     if (this._play('gong', { vol: 0.75, rate: rnd(0.95, 1.05), wet: 0.9, maxLen: 7, cooldown: 0 })) {

@@ -14,8 +14,19 @@ const COMBO = [
     keys: [[0, { ty: 1.2, tx: 0.3, rx: -0.4, rz: 1.3, lx: 0.4, lz: -0.3, jump: 0 }], [0.3, { ty: 1.3, tx: 0.1, rx: -0.5, rz: 1.4, lx: 0.3, lz: -0.3, jump: 0 }], [0.6, { ty: -1.1, tx: 0.3, rx: -0.4, rz: 1.5, lx: -0.5, lz: -0.4, jump: 0 }], [1, IDLE]] },
   { name: 'chop', dur: 0.58, hitStart: 0.24, hitEnd: 0.34, dmg: 28, range: 3.8, arc: 1.6, lunge: 8, knock: 10, finisher: true,
     keys: [[0, IDLE], [0.38, { ty: -0.25, tx: -0.35, rx: -3.0, rz: 0.15, lx: -2.6, lz: -0.2, jump: 0.35 }], [0.55, { ty: 0.1, tx: 0.65, rx: -0.85, rz: 0.1, lx: -0.6, lz: -0.2, jump: 0 }], [1, IDLE]] },
+  // 4th: a full turn with the blade held out — hits everything around him
+  { name: 'reave', title: "REAVER'S WHIRL", dur: 0.6, hitStart: 0.1, hitEnd: 0.45, dmg: 22, range: 3.9, arc: 7, lunge: 4, knock: 9, spin: 1,
+    keys: [[0, IDLE], [0.2, { ty: -1.2, tx: 0.15, rx: -0.3, rz: 1.55, lx: -0.4, lz: -0.4, jump: 0.1 }], [0.8, { ty: -1.2, tx: 0.2, rx: -0.3, rz: 1.55, lx: -0.4, lz: -0.4, jump: 0.1 }], [1, IDLE]] },
+  // 5th: leaping overhead crush that bursts into flame
+  { name: 'crush', title: 'CINDER CRUSH', dur: 0.95, hitStart: 0.5, hitEnd: 0.56, dmg: 46, range: 4.4, arc: 7, lunge: 7, knock: 18, finisher: true, slam: true,
+    keys: [[0, IDLE], [0.4, { ty: 0, tx: -0.45, rx: -3.1, rz: 0.1, lx: -3.0, lz: -0.1, jump: 1.4 }], [0.55, { ty: 0, tx: 0.8, rx: -0.6, rz: 0.1, lx: -0.6, lz: -0.1, jump: 0 }], [1, IDLE]] },
 ];
 
+// Evade -> Strike: a lunging thrust out of the roll
+const RIPOSTE = { name: 'riposte', title: 'RIPOSTE', dur: 0.5, hitStart: 0.1, hitEnd: 0.32, dmg: 34, range: 4.4, arc: 1.8, lunge: 24, knock: 12, finisher: true, clip: 'Run_swordAttack',
+  keys: [[0, IDLE], [0.3, { ty: 0.4, tx: 0.4, rx: -1.6, rz: 0.2, lx: 0.2, lz: -0.2, jump: 0 }], [0.7, { ty: 0.3, tx: 0.35, rx: -1.5, rz: 0.2, lx: 0.2, lz: -0.2, jump: 0 }], [1, IDLE]] };
+
+const SPIRAL = { dmg: 58, radius: 5.8, knock: 20 }; // Strike, Strike, Cleave: the Ember Spiral
 const HEAVY = { dur: 1.0, hitStart: 0.55, hitEnd: 0.62, dmg: 40, radius: 4.6, knock: 16,
   keys: [[0, IDLE], [0.4, { ty: 0, tx: -0.45, rx: -3.1, rz: 0.1, lx: -3.0, lz: -0.1, jump: 1.6 }], [0.55, { ty: 0, tx: 0.8, rx: -0.6, rz: 0.1, lx: -0.6, lz: -0.1, jump: 0 }], [0.85, { ty: 0, tx: 0.7, rx: -0.6, rz: 0.1, lx: -0.6, lz: -0.1, jump: 0 }], [1, IDLE]] };
 
@@ -40,7 +51,59 @@ export class Player {
     game.scene.add(this.mesh);
     this.pose = { ...IDLE };
     this._tip = new THREE.Vector3();
+    this._initTrail();
     this.reset();
+  }
+
+  // ----------------------------------------------------------------------------
+  /** Glowing ember ribbon that follows the blade through every swing. */
+  _initTrail() {
+    const N = 20;
+    this.trailN = N;
+    this.trail = [];
+    const geo = new THREE.BufferGeometry();
+    this.trailPos = new Float32Array(N * 2 * 3);
+    this.trailCol = new Float32Array(N * 2 * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.trailCol, 3).setUsage(THREE.DynamicDrawUsage));
+    const idx = [];
+    for (let i = 0; i < N - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    geo.setIndex(idx);
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+    this.trailMesh = new THREE.Mesh(geo, mat);
+    this.trailMesh.frustumCulled = false;
+    this.trailMesh.visible = false;
+    this.trailMesh.renderOrder = 4;
+    this.game.scene.add(this.trailMesh);
+    this._tc = new THREE.Color();
+  }
+
+  _updateTrail() {
+    const swinging = (this.state === 'attack' && this.stateT < this.atk.dur * 0.85) || (this.state === 'heavy' && this.stateT < HEAVY.hitStart + 0.12);
+    if (swinging && this.bladeMid) {
+      const a = this.tip.getWorldPosition(new THREE.Vector3());
+      const b = this.bladeMid.getWorldPosition(new THREE.Vector3());
+      this.trail.push({ a, b });
+      if (this.trail.length > this.trailN) this.trail.shift();
+    } else if (this.trail.length) {
+      this.trail.splice(0, Math.min(this.trail.length, 3));
+    }
+    const n = this.trail.length;
+    this.trailMesh.visible = n >= 2;
+    if (n < 2) return;
+    const P = this.trailPos, C = this.trailCol;
+    const c = this._tc.copy(this.raging > 0 ? new THREE.Color(1, 0.12, 0.02) : this.mats.ember.color);
+    for (let i = 0; i < this.trailN; i++) {
+      const s = this.trail[Math.max(0, n - this.trailN + i)] || this.trail[0];
+      const j = i < this.trailN - n ? 0 : i;            // pad the unused head of the buffer
+      const src = j === 0 ? this.trail[0] : s;
+      P.set([src.a.x, src.a.y, src.a.z, src.b.x, src.b.y, src.b.z], i * 6);
+      const k = j === 0 ? 0 : Math.pow((i - (this.trailN - n)) / (n - 1), 1.6);
+      const outer = 2.4 * k, inner = 0.5 * k;
+      C.set([c.r * outer, c.g * outer, c.b * outer, c.r * inner, c.g * inner, c.b * inner], i * 6);
+    }
+    this.trailMesh.geometry.attributes.position.needsUpdate = true;
+    this.trailMesh.geometry.attributes.color.needsUpdate = true;
   }
 
   get pos() { return this.mesh.position; }
@@ -69,6 +132,7 @@ export class Player {
     this.body.position.y = 1;
     this.mesh.rotation.set(0, this.yaw, 0);
     this.mesh.visible = true;
+    if (this.trail) { this.trail.length = 0; this.trailMesh.visible = false; }
     if (this.rig) {
       this.rig.mixer.stopAllAction();
       this.rig.current = null;
@@ -467,7 +531,7 @@ export class Player {
   _autoAim(maxDist, wantDir) {
     let best = null, bestScore = Infinity;
     for (const e of this.game.enemies) {
-      if (e.dead || e.state === 'spawn') continue;
+      if (!this._canHit(e)) continue;
       const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz) - e.radius;
       if (d > maxDist) continue;
@@ -479,6 +543,9 @@ export class Player {
     }
     if (best !== null) this.yaw = best;
   }
+
+  /** Enemies the blade can touch right now. */
+  _canHit(e) { return !e.dead && e.state !== 'spawn' && !e.untargetable; }
 
   _moveDir(input, camYaw) {
     const m = input.getMove();
@@ -509,22 +576,32 @@ export class Player {
       if (input.consume(a)) { this.buffer = a; this.bufferT = 0.3; }
     }
     this.bufferT -= dt;
-    if (this.bufferT <= 0) this.buffer = null;
+    if (this.bufferT <= 0 || this.locked) this.buffer = null;
+    this.sinceDodge = (this.sinceDodge ?? 9) + dt;
+
+    // a downed boss can be executed with CLEAVE
+    if (this.buffer === 'heavy' && g.boss?.canExecute?.() && this.state !== 'dodge') {
+      this.buffer = null;
+      g.boss.execute();
+    }
 
     if (this.buffer === 'rage') {
       this.buffer = null;
       if (this.rage >= 100 && this.raging <= 0) { this.rage = 0; this.raging = 9; g.onRageStart(); }
     }
 
-    const dir = this._moveDir(input, camYaw);
+    const dir = this.locked ? null : this._moveDir(input, camYaw);
     const busy = this.state === 'attack' || this.state === 'heavy' || this.state === 'dodge' || this.state === 'hurt';
-    const canCancel = (this.state === 'attack' && this.stateT > this.atk.dur * 0.55) || (this.state === 'hurt' && this.stateT > 0.25);
+    const canCancel = (this.state === 'attack' && this.stateT > this.atk.dur * 0.55) || (this.state === 'hurt' && this.stateT > 0.25)
+      || (this.state === 'dodge' && this.stateT > 0.28 && this.buffer === 'attack');
 
     if (this.buffer && (!busy || canCancel || (this.buffer === 'dodge' && this.state !== 'dodge' && this.state !== 'heavy'))) {
       const b = this.buffer;
       this.buffer = null;
-      if (b === 'attack') this._startAttack(dir);
-      else if (b === 'heavy') this._startHeavy(dir);
+      const afterTwo = this.comboIdx === 1 && (this.state === 'attack' || this.comboWindow > 0);
+      if (b === 'attack' && (this.state === 'dodge' || this.sinceDodge < 0.3)) this._startAttack(dir, RIPOSTE);
+      else if (b === 'attack') this._startAttack(dir);
+      else if (b === 'heavy') this._startHeavy(dir, afterTwo ? 'spiral' : null);
       else if (b === 'dodge' && this.dodgeCd <= 0) this._startDodge(dir);
     }
 
@@ -548,19 +625,23 @@ export class Player {
           this.pos.x += Math.sin(this.yaw) * l * dt;
           this.pos.z += Math.cos(this.yaw) * l * dt;
         }
-        if (this.stateT >= a.hitStart && this.stateT <= a.hitEnd) this._arcHit(a);
+        if (a.slam) {
+          if (this.stateT >= a.hitStart && !this.heavyDone) { this.heavyDone = true; this._slamHit(a.range, a.dmg, a.knock, true); }
+        } else if (this.stateT >= a.hitStart && this.stateT <= a.hitEnd) this._arcHit(a);
         if (this.stateT >= a.dur) { this.state = 'idle'; this.comboWindow = 0.35; }
         break;
       }
       case 'heavy': {
         const a = HEAVY, p = this.stateT / a.dur;
         if (p < 0.5) {
-          this.pos.x += Math.sin(this.yaw) * 4.5 * dt;
-          this.pos.z += Math.cos(this.yaw) * 4.5 * dt;
+          const sp = this.heavyKind === 'spiral' ? 7 : 4.5;
+          this.pos.x += Math.sin(this.yaw) * sp * dt;
+          this.pos.z += Math.cos(this.yaw) * sp * dt;
         }
         if (this.stateT >= a.hitStart && !this.heavyDone) {
           this.heavyDone = true;
-          this._slamHit();
+          if (this.heavyKind === 'spiral') this._slamHit(SPIRAL.radius, SPIRAL.dmg, SPIRAL.knock, true);
+          else this._slamHit();
         }
         if (this.stateT >= a.dur) this.state = 'idle';
         break;
@@ -570,6 +651,7 @@ export class Player {
         const s = 15 * (1 - p * 0.7);
         this.pos.x += Math.sin(this.dodgeYaw) * s * dt;
         this.pos.z += Math.cos(this.dodgeYaw) * s * dt;
+        this.sinceDodge = 0;
         if (this.stateT >= 0.5) { this.state = 'idle'; this.body.rotation.x = 0; }
         break;
       }
@@ -597,22 +679,35 @@ export class Player {
     this.moveAmt = damp(this.moveAmt, speed / 7.2, 10, dt);
     this.mesh.rotation.y = this.yaw;
     this._animate(dt);
+    this._updateTrail();
   }
 
-  _startAttack(dir) {
-    if (this.state === 'attack' || this.comboWindow > 0) this.comboIdx = (this.comboIdx + 1) % COMBO.length;
-    else this.comboIdx = 0;
-    this.atk = COMBO[this.comboIdx];
-    this._autoAim(6.5, dir ? dir.yaw : this.yaw);
+  _startAttack(dir, special = null) {
+    if (special) {
+      this.atk = special;
+      this.comboIdx = -1;
+    } else {
+      if ((this.state === 'attack' || this.comboWindow > 0) && this.comboIdx >= 0) this.comboIdx = (this.comboIdx + 1) % COMBO.length;
+      else this.comboIdx = 0;
+      this.atk = COMBO[this.comboIdx];
+    }
+    this._autoAim(special ? 9 : 6.5, dir ? dir.yaw : this.yaw);
     this._setState('attack');
-    this.game.audio.swing(this.atk.finisher);
+    this.heavyDone = false;
+    this.game.audio.swing(this.atk.finisher || !!this.atk.spin);
+    if (this.atk.title) this.game.hud.comboName(this.atk.title, this.atk.slam || special === RIPOSTE);
+    if (special === RIPOSTE) { this.game.camRig.kick(5); this.game.blur(0.35, 0.25); this.invuln = Math.max(this.invuln, 0.2); }
   }
 
-  _startHeavy(dir) {
-    this._autoAim(7, dir ? dir.yaw : this.yaw);
+  _startHeavy(dir, kind = null) {
+    this._autoAim(kind ? 8 : 7, dir ? dir.yaw : this.yaw);
     this._setState('heavy');
     this.heavyDone = false;
+    this.heavyKind = kind;
+    this.comboIdx = -1;
+    this.comboWindow = 0;
     this.game.audio.swing(true);
+    if (kind === 'spiral') { this.game.hud.comboName('EMBER SPIRAL', true); this.game.camRig.kick(3); }
   }
 
   _startDodge(dir) {
@@ -626,7 +721,7 @@ export class Player {
 
   _arcHit(a) {
     for (const e of this.game.enemies) {
-      if (e.dead || e.state === 'spawn' || this.hitSet.has(e)) continue;
+      if (!this._canHit(e) || this.hitSet.has(e)) continue;
       const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz);
       if (d - e.radius > a.range) continue;
@@ -642,27 +737,43 @@ export class Player {
     this.game.fx.embers.emit(this._tip, 2, { speed: 1, up: 0, color: this.raging > 0 ? 0xff2a00 : 0xff8a3a, life: 0.3, spread: 0.2 });
   }
 
-  _slamHit() {
+  _slamHit(radius = HEAVY.radius, baseDmg = HEAVY.dmg, knock = HEAVY.knock, fiery = false) {
     const g = this.game;
     g.audio.footstep?.(true);
     const fx = this.pos.x + Math.sin(this.yaw) * 1.6, fz = this.pos.z + Math.cos(this.yaw) * 1.6;
     const center = new THREE.Vector3(fx, 0.2, fz);
-    g.onPlayerSlam(center, HEAVY.radius);
+    g.onPlayerSlam(center, radius);
+    if (fiery) {
+      // a ring of flame bursts out of the ground
+      const up = new THREE.Vector3();
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2;
+        up.set(Math.sin(a) * 7, 3, Math.cos(a) * 7);
+        g.flames.emit(center, up, 2, { size: 1.5, life: 0.45, spread: 0.6, jitter: 1.2 });
+      }
+      g.camRig.kick(4);
+      g.flash(0.2);
+    }
     for (const e of g.enemies) {
-      if (e.dead || e.state === 'spawn') continue;
+      if (!this._canHit(e)) continue;
       const dx = e.pos.x - fx, dz = e.pos.z - fz;
       const d = Math.hypot(dx, dz);
-      if (d - e.radius > HEAVY.radius) continue;
+      if (d - e.radius > radius) continue;
       const dirv = new THREE.Vector3(dx / (d || 1), 0, dz / (d || 1));
-      const dmg = HEAVY.dmg * this.damageMult * (1 - Math.min(0.5, d / HEAVY.radius * 0.5));
-      e.takeHit(dmg, dirv, HEAVY.knock, true);
+      const dmg = baseDmg * this.damageMult * (1 - Math.min(0.5, Math.max(0, d - e.radius) / radius * 0.5));
+      e.takeHit(dmg, dirv, knock, true);
       g.onPlayerHit(e, dmg, true);
     }
   }
 
   /** Returns true if damage was applied. */
   takeDamage(dmg, fromX, fromZ, knock = 6) {
-    if (this.dead || this.invuln > 0) return false;
+    if (this.dead) return false;
+    if (this.invuln > 0) {
+      // evaded at the last instant: Abyss Time
+      if (this.state === 'dodge' && this.stateT < 0.3 && !this.locked) this.game.onPerfectDodge?.();
+      return false;
+    }
     const g = this.game;
     this.hp -= dmg * (this.raging > 0 ? 0.6 : 1);
     const d = Math.hypot(this.pos.x - fromX, this.pos.z - fromZ) || 1;
@@ -730,6 +841,7 @@ export class Player {
       this.body.rotation.x = 0;
     }
     this.body.position.y = bodyY;
+    this._spin();
 
     // cape flutter
     const cape = P.cape.geometry.attributes.position;
@@ -744,6 +856,17 @@ export class Player {
     // invulnerability flicker / rage glow
     this.emberMat.emissiveIntensity = this.raging > 0 ? 5 + Math.sin(t * 30) * 2 : 2.2;
     this.skinMat.emissive.setRGB(this.raging > 0 ? 0.35 : 0, 0, 0);
+  }
+
+  /** Whirling attacks turn the whole body (the hit arc covers all around him). */
+  _spin() {
+    if (this.state === 'attack' && this.atk.spin) {
+      const p = clamp(this.stateT / this.atk.dur, 0, 1);
+      this.mesh.rotation.y = this.yaw - smooth(p) * Math.PI * 2;
+    } else if (this.state === 'heavy' && this.heavyKind === 'spiral') {
+      const p = clamp(this.stateT / (HEAVY.hitStart), 0, 1);
+      this.mesh.rotation.y = this.yaw - smooth(p) * Math.PI * 4;
+    }
   }
 
   _tickRig(dt) {
@@ -776,6 +899,9 @@ export class Player {
     } else if (st === 'heavy') {
       base = 'swordAttackJump'; ts = (rig.clips.swordAttackJump?.duration || 1.17) / HEAVY.dur; loop = false;
       restart = this.stateT < dt * 1.5;
+    } else if (st === 'attack' && this.atk.clip && rig.clips[this.atk.clip]) {
+      base = this.atk.clip; ts = rig.clips[base].duration / this.atk.dur; loop = false;
+      restart = this.stateT < dt * 1.5;
     } else if (st === 'attack' && this.atk.finisher) {
       base = 'swordAttackJump'; ts = (rig.clips.swordAttackJump?.duration || 1.17) / this.atk.dur; loop = false;
       restart = this.stateT < dt * 1.5;
@@ -807,6 +933,7 @@ export class Player {
     if (st === 'hurt') this.body.rotation.x = -0.3 * Math.max(0, 1 - this.stateT / 0.3);
     else this.body.rotation.x = 0;
     if (st === 'dodge') this.mesh.rotation.y = this.dodgeYaw;
+    this._spin();
     this.body.position.y = bodyY;
 
     this._flutterCape(this.rigCape, this.rigCapeBase, 1.15, this.moveAmt, t);

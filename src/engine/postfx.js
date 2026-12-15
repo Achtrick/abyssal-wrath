@@ -37,6 +37,13 @@ const GradeShader = {
     uDread: { value: 0 },
     uRage: { value: 0 },
     uHurt: { value: 0 },
+    uSlow: { value: 0 },       // slow motion: drained colour, cold shadows, radial streaks
+    uBlur: { value: 0 },       // radial zoom blur strength
+    uBlurCenter: { value: new THREE.Vector2(0.5, 0.5) },
+    uFlash: { value: 0 },      // impact flash
+    uFlashColor: { value: new THREE.Color(1, 0.75, 0.5) },
+    uLetterbox: { value: 0 },  // cinematic bars 0..1
+    uHeat: { value: 0 },       // fire breath heat haze
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -44,19 +51,35 @@ const GradeShader = {
   `,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
-    uniform float uTime, uGrain, uVignette, uDread, uRage, uHurt;
-    uniform vec2 uRes;
+    uniform float uTime, uGrain, uVignette, uDread, uRage, uHurt, uSlow, uBlur, uFlash, uLetterbox, uHeat;
+    uniform vec2 uRes, uBlurCenter;
+    uniform vec3 uFlashColor;
     varying vec2 vUv;
     float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
     void main() {
-      vec2 c = vUv - 0.5;
+      vec2 uv = vUv;
+      // heat shimmer near the bottom of the frame while fire breath rages
+      if (uHeat > 0.001) {
+        uv.x += sin(uv.y * 60.0 + uTime * 14.0) * 0.0025 * uHeat * (1.2 - uv.y);
+        uv.y += cos(uv.x * 50.0 + uTime * 11.0) * 0.0018 * uHeat * (1.2 - uv.y);
+      }
+      vec2 c = uv - 0.5;
       float r2 = dot(c, c);
-      float ca = (0.0025 + uHurt * 0.006 + uRage * 0.004) * r2 * 4.0;
+      float ca = (0.0025 + uHurt * 0.006 + uRage * 0.004 + uSlow * 0.006) * r2 * 4.0;
       vec3 col;
-      col.r = texture2D(tDiffuse, vUv + c * ca).r;
-      col.g = texture2D(tDiffuse, vUv).g;
-      col.b = texture2D(tDiffuse, vUv - c * ca).b;
+      col.r = texture2D(tDiffuse, uv + c * ca).r;
+      col.g = texture2D(tDiffuse, uv).g;
+      col.b = texture2D(tDiffuse, uv - c * ca).b;
+      // radial zoom blur (slow motion, dashes, the dragon's dive)
+      if (uBlur > 0.001) {
+        vec2 d = (uv - uBlurCenter) * uBlur * 0.022;
+        vec3 acc = col;
+        for (int i = 1; i < 7; i++) acc += texture2D(tDiffuse, uv - d * float(i)).rgb;
+        col = acc / 7.0;
+      }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      // slow motion: bleached, cold, with the highlights kept hot
+      col = mix(col, mix(vec3(l) * vec3(0.9, 0.96, 1.08), col, smoothstep(0.5, 1.0, l)), uSlow * 0.42);
       // split toning: cold shadows, warm (ember) highlights
       col += vec3(-0.006, 0.002, 0.018) * (1.0 - smoothstep(0.0, 0.35, l));
       col *= mix(vec3(1.0), vec3(1.07, 0.97, 0.9), smoothstep(0.35, 1.0, l));
@@ -74,6 +97,10 @@ const GradeShader = {
       // film grain, stronger in the shadows
       float n = hash(vUv * uRes + fract(uTime * 7.31) * 113.0) - 0.5;
       col += n * uGrain * (1.2 - l);
+      col += uFlashColor * uFlash;
+      // letterbox bars slide in from the edges
+      float bar = uLetterbox * 0.115;
+      col *= step(bar, vUv.y) * step(vUv.y, 1.0 - bar);
       gl_FragColor = vec4(col, 1.0);
     }
   `,
@@ -131,7 +158,7 @@ export class PostFX {
     this.grade.uniforms.uRes.value.set(w * this.pixelRatio, h * this.pixelRatio);
   }
 
-  /** mood: {dread, rage, hurt} in 0..1 */
+  /** mood: {dread, rage, hurt, slow, blur, flash, letterbox, heat} in 0..1 */
   render(dt, mood = {}) {
     if (!this.enabled) { this.renderer.render(this.scene, this.camera); return; }
     const u = this.grade.uniforms;
@@ -139,7 +166,16 @@ export class PostFX {
     u.uDread.value = mood.dread || 0;
     u.uRage.value = mood.rage || 0;
     u.uHurt.value = mood.hurt || 0;
-    this.bloom.strength = 0.58 + (mood.rage || 0) * 0.35 + (mood.dread || 0) * 0.15;
+    u.uSlow.value = mood.slow || 0;
+    u.uBlur.value = mood.blur || 0;
+    u.uFlash.value = mood.flash || 0;
+    u.uLetterbox.value = mood.letterbox || 0;
+    u.uHeat.value = mood.heat || 0;
+    if (mood.blurCenter) u.uBlurCenter.value.copy(mood.blurCenter);
+    // big fires are already bright: keep their bloom from washing the whole frame out
+    const fire = Math.min(1, (mood.heat || 0) + (mood.fire || 0));
+    this.bloom.strength = (0.58 + (mood.rage || 0) * 0.35 + (mood.dread || 0) * 0.15 + (mood.slow || 0) * 0.25 + (mood.flash || 0) * 0.6) * (1 - fire * 0.6);
+    this.bloom.threshold = 0.9 + fire * 0.9;
     this.composer.render(dt);
     this._adapt(dt);
   }

@@ -1,5 +1,6 @@
 import { Hollowed, Gravebound, Shriekwraith } from '../entities/creatures.js';
 import { WeepingColossus, MotherOfMaws } from '../entities/bosses.js';
+import { Dragon } from '../entities/dragon/dragon.js';
 import { ARENA_RADIUS } from '../world/arena.js';
 import { rand, pick, roman } from '../utils.js';
 
@@ -10,7 +11,7 @@ const SCRIPTED = {
   3: [H, H, G, H, H],
   4: [H, W, H, H, W, G],
 };
-const BOSSES = [WeepingColossus, MotherOfMaws];
+const BOSSES = [WeepingColossus, MotherOfMaws, Dragon];
 
 export const OMENS = [
   'The ash remembers every scream.',
@@ -48,9 +49,9 @@ export class Waves {
     if (n % 5 === 0) {
       const Boss = BOSSES[(n / 5 - 1) % BOSSES.length];
       this.queue.push(Boss);
-      if (n > 10) this.queue.push(H, H);
+      if (n > 10 && Boss !== Dragon) this.queue.push(H, H);
       g.hpScale = 1 + Math.max(0, n / 5 - 2) * 0.35;
-      g.hud.announce(`WAVE ${roman(n)}`, 'The earth splits open...', 2.4);
+      g.hud.announce(`WAVE ${roman(n)}`, Boss === Dragon ? 'The sky is burning...' : 'The earth splits open...', 2.4);
       this.timer = 2.6;
     } else {
       if (SCRIPTED[n]) this.queue = [...SCRIPTED[n]];
@@ -100,6 +101,7 @@ export class Waves {
     const g = this.game;
     const p = g.player.pos;
     const world = g.arena;
+    if (T === Dragon) { g.spawnDragon(); return; }
     if (T === WeepingColossus || T === MotherOfMaws) {
       // Rise directly in front of the camera so the reveal is seen (13 m ahead, nudged to open ground).
       const fx = Math.sin(g.camYaw), fz = Math.cos(g.camYaw);
