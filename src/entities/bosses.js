@@ -21,6 +21,40 @@ export class WeepingColossus extends Enemy {
     const tar = new THREE.MeshStandardMaterial({ color: 0x050202, roughness: 0.15, metalness: 0.4 });
     const eye = this.eyeMat(0xfff2b0);
     const m = this.model;
+    // CC0 rigged beast, bleached corpse-pale, with seven weeping eyes bored into its skull
+    const rig = this.useRig('colossus', { desat: 0.7, tint: 0xd9cfc2, dark: 0.82, roughness: 0.8 });
+    if (rig) {
+      this.clip('walk', { fade: 0 });
+      const head = this.bonePos('Head'), front = this.bonePos('headfront') || head.clone().add(new THREE.Vector3(0, 0.3, 0.5));
+      const face = new THREE.Group();
+      this.attachToBone('Head', face, front.clone().sub(head));
+      this.eyes = [];
+      const spots = [[0, 0.33], [-0.2, 0.24], [0.2, 0.24], [-0.33, 0.1], [0.33, 0.1], [-0.13, 0.08], [0.13, 0.08]];
+      for (const [ex, ey] of spots) {
+        const e = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), eye);
+        e.position.set(ex, ey, -0.12 - Math.abs(ex) * 0.5);
+        face.add(e);
+        this.eyes.push(e);
+        const trail = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.5, 0.03), tar);
+        trail.position.set(ex, ey - 0.27, -0.13 - Math.abs(ex) * 0.5);
+        face.add(trail);
+      }
+      // stitched seam down the chest
+      const chest = this.bonePos('Spine02') || this.bonePos('Spine01');
+      if (chest) {
+        const seam = new THREE.Group();
+        seam.add(new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.8, 0.04), stitch));
+        for (let i = 0; i < 8; i++) {
+          const st = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.04), stitch);
+          st.position.y = -0.8 + i * 0.23;
+          st.rotation.z = 0.25;
+          seam.add(st);
+        }
+        this.attachToBone(this.rig.bones.Spine02 ? 'Spine02' : 'Spine01', seam, new THREE.Vector3(0, 0, 0.62));
+      }
+      this.mouth = new THREE.Object3D();
+      return;
+    }
     m.scale.setScalar(1.0);
 
     this.legs = [];
@@ -184,6 +218,7 @@ export class WeepingColossus extends Enemy {
   }
 
   animate(dt) {
+    if (this.rig) { this._animateRig(dt); return; }
     const t = this.animT;
     const walk = this.state === 'chase' && this.moving ? 1 : 0;
     const s = Math.sin(t * 2.6) * walk;
@@ -191,7 +226,7 @@ export class WeepingColossus extends Enemy {
     this.legs[1].rotation.x = -s * 0.35;
     this.body.rotation.z = s * 0.05;
     this.body.position.y = 3.4 + Math.abs(s) * 0.15;
-    if (walk && Math.abs(Math.sin(t * 2.6)) > 0.98 && !this._stepped) { this._stepped = true; this.game.shake(0.15); }
+    if (walk && Math.abs(Math.sin(t * 2.6)) > 0.98 && !this._stepped) { this._stepped = true; this.game.shake(0.15); this.game.audio.stomp?.(1.8); }
     if (Math.abs(Math.sin(t * 2.6)) < 0.9) this._stepped = false;
 
     let lA = Math.sin(t * 1.5) * 0.1, rA = -Math.sin(t * 1.5) * 0.1, bend = -0.3, lean = 0.15, mouth = 1;
@@ -232,6 +267,55 @@ export class WeepingColossus extends Enemy {
     }
   }
 
+  _animateRig(dt) {
+    const t = this.animT;
+    const st = this.state;
+    const walk = st === 'chase' && this.moving;
+    if (st === 'dying') return;
+    this.clip('walk', { fade: 0.4, timeScale: walk ? 0.55 * (this.speed / 1.9) : 0.12 });
+    // ground-shaking footfalls
+    const a = this.rig.current;
+    if (walk && a) {
+      const ph = (a.time / a.getClip().duration * 2) % 1;
+      if (ph < (this._ph ?? 0)) this.game.shake(0.15);
+      this._ph = ph;
+    }
+    let lA = 0, rA = 0, sweepZ = 0, bend = 0, lean = 0, headX = Math.sin(t * 0.7) * 0.08;
+    if (st === 'attack') {
+      const w = this.atk.windup, s2 = this.stateT;
+      const p = Math.min(1, s2 / w), q = Math.min(1, Math.max(0, (s2 - w) * 6));
+      if (this.attackAnim === 'slam') {
+        lA = rA = -2.9 * p + q * 2.9 * 0.85;
+        bend = -0.5 * p;
+        lean = -0.3 * p + q * 0.75;
+      } else if (this.attackAnim === 'sweep') {
+        rA = -1.4 * p + q * 0.6;
+        sweepZ = -1.2 * p + q * 2.4;
+        lean = 0.1;
+      } else {
+        lA = rA = -1.2 * p;
+        lean = -0.35 * p;
+        headX = -0.5 * p;
+      }
+    }
+    if (st === 'stagger') lean = -0.25;
+    this.bend('Spine01', 1, 0, 0, lean);
+    this.bend('LeftArm', 1, 0, 0, lA);
+    this.bend('RightArm', 1, 0, 0, rA);
+    this.bend('RightArm', 0, 0, 1, sweepZ);
+    this.bend('LeftForeArm', 1, 0, 0, bend);
+    this.bend('RightForeArm', 1, 0, 0, bend);
+    this.bend('Head', 1, 0, 0, headX);
+    this.bend('Head', 0, 0, 1, Math.sin(t * 0.7) * 0.1);
+    // endless weeping
+    if (Math.random() < dt * 8) {
+      const e = pick(this.eyes);
+      const v = new THREE.Vector3();
+      e.getWorldPosition(v);
+      (this.phase === 2 ? this.game.fx.embers : this.game.fx.tar).emit(v, 1, { speed: 0.3, up: -1, color: this.phase === 2 ? 0xff4a10 : 0x080303, life: 1.5 });
+    }
+  }
+
   _updateDying(dt) {
     const p = this.stateT;
     this.model.rotation.x = Math.min(1, p / 2.5) * -1.5;
@@ -260,6 +344,7 @@ export class MotherOfMaws extends Enemy {
     const tooth = this.mat(0xe4dccb, { roughness: 0.4 });
     const eye = this.eyeMat(0xffd21a);
     const m = this.model;
+    if (this._buildRig(gum, tooth, pale, eye)) return;
 
     const coreGeo = new THREE.SphereGeometry(2.8, 32, 24);
     const pos = coreGeo.attributes.position;
@@ -345,6 +430,107 @@ export class MotherOfMaws extends Enemy {
       }
       this.tendrils.push({ root, segs, phase: rand(0, 10) });
     }
+  }
+
+  /** CC0 sculpted kraken as the body: writhing tentacles (vertex shader), with our maws and crone grafted on. */
+  _buildRig(gum, tooth, pale, eye) {
+    const rig = this.useRig('maws', { desat: 0.35, tint: 0xb46a62, dark: 0.75, roughness: 0.45 });
+    if (!rig) return false;
+    const m = this.model;
+    const mesh = rig.meshes[0];
+    const geo = mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    this.writhe = { value: 0 };
+    for (const mat of rig.materials) {
+      const prev = mat.onBeforeCompile;
+      mat.onBeforeCompile = (sh, r) => {
+        prev?.(sh, r);
+        sh.uniforms.uTime = this.writhe;
+        sh.uniforms.uY = { value: new THREE.Vector2(bb.min.y, bb.max.y) };
+        sh.uniforms.uAmp = { value: (bb.max.y - bb.min.y) * 0.035 };
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec2 uY;\nuniform float uAmp;')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+            { float h = clamp((transformed.y - uY.x) / (uY.y - uY.x), 0.0, 1.0);
+              float k = pow(1.0 - smoothstep(0.0, 0.7, h), 1.5);
+              vec3 p = transformed / (uY.y - uY.x);
+              transformed.x += sin(uTime * 2.1 + p.z * 9.0 + p.y * 6.0) * uAmp * k;
+              transformed.z += cos(uTime * 1.7 + p.x * 9.0 + p.y * 5.0) * uAmp * k;
+              transformed.y += sin(uTime * 2.6 + p.x * 7.0 + p.z * 7.0) * uAmp * 0.6 * k; }`);
+      };
+      mat.customProgramCacheKey = () => 'maws-writhe';
+      mat.needsUpdate = true;
+    }
+    this.core = rig.root;
+    rig.root.updateMatrixWorld(true);
+    // find the surface by ray casting against the sculpt so the grafts sit on it
+    const ray = new THREE.Raycaster();
+    const hit = (ox, oy, oz, dx, dy, dz) => {
+      m.updateMatrixWorld(true);
+      const o = m.localToWorld(new THREE.Vector3(ox, oy, oz));
+      const d = new THREE.Vector3(dx, dy, dz).transformDirection(m.matrixWorld);
+      ray.set(o, d);
+      const h = ray.intersectObject(mesh, false)[0];
+      return h ? m.worldToLocal(h.point.clone()) : null;
+    };
+    const H = 6.2;
+    const front = hit(0, H * 0.62, 20, 0, 0, -1) || new THREE.Vector3(0, H * 0.62, 2);
+    const maw = new THREE.Group();
+    maw.position.copy(front).add(new THREE.Vector3(0, 0, 0.05));
+    maw.scale.setScalar(0.8);
+    m.add(maw);
+    this.maw = maw;
+    this.part(maw, new THREE.TorusGeometry(1.0, 0.3, 8, 18), gum, 0, 0, 0);
+    this.part(maw, new THREE.CircleGeometry(1.0, 18), new THREE.MeshBasicMaterial({ color: 0x000000 }), 0, 0, -0.05);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const t = this.part(maw, new THREE.ConeGeometry(0.1, 0.45, 4), tooth, Math.cos(a) * 0.85, Math.sin(a) * 0.85, 0.1);
+      t.rotation.z = a + Math.PI / 2;
+    }
+    // smaller mouths opening across the mantle
+    this.mouths = [];
+    for (const [ax, ay] of [[-0.9, 0.78], [0.9, 0.72], [0.35, 0.9], [-0.5, 0.55], [2.6, 0.7]]) {
+      const dir = new THREE.Vector3(Math.sin(ax), 0, Math.cos(ax));
+      const p = hit(dir.x * 20, H * ay, dir.z * 20, -dir.x, 0, -dir.z);
+      if (!p) continue;
+      const mm = new THREE.Group();
+      mm.position.copy(p);
+      mm.lookAt(p.clone().add(dir));
+      m.add(mm);
+      this.part(mm, new THREE.TorusGeometry(0.34, 0.1, 6, 12), gum, 0, 0, 0);
+      this.part(mm, new THREE.CircleGeometry(0.34, 12), new THREE.MeshBasicMaterial({ color: 0x000000 }), 0, 0, -0.02);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const t = this.part(mm, new THREE.ConeGeometry(0.045, 0.18, 4), tooth, Math.cos(a) * 0.29, Math.sin(a) * 0.29, 0.05);
+        t.rotation.z = a + Math.PI / 2;
+      }
+      this.mouths.push(mm);
+    }
+    // a scattering of yellow eyes
+    for (let i = 0; i < 12; i++) {
+      const a = rand(-1.6, 1.6), y = rand(0.45, 0.95) * H;
+      const dir = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+      const p = hit(dir.x * 20, y, dir.z * 20, -dir.x, 0, -dir.z);
+      if (!p || p.distanceTo(front) < 1.1) continue;
+      this.part(m, new THREE.SphereGeometry(rand(0.07, 0.15), 6, 6), eye, p.x + dir.x * 0.03, p.y, p.z + dir.z * 0.03);
+    }
+    // the pale, half-born "mother" rising from the crown
+    const top = hit(0, 30, -0.3, 0, -1, 0) || new THREE.Vector3(0, H, 0);
+    const crone = new THREE.Group();
+    crone.position.copy(top).add(new THREE.Vector3(0, -0.25, 0));
+    m.add(crone);
+    this.crone = crone;
+    this.part(crone, new THREE.CylinderGeometry(0.3, 0.5, 1.4, 8), pale, 0, 0.6, 0);
+    this.part(crone, new THREE.SphereGeometry(0.3, 10, 8), pale, 0, 1.5, 0.05).scale.set(0.9, 1.2, 1);
+    this.part(crone, new THREE.BoxGeometry(0.11, 0.42, 0.06), new THREE.MeshBasicMaterial({ color: 0x000000 }), 0, 1.36, 0.3);
+    for (const s of [-1, 1]) {
+      this.part(crone, new THREE.SphereGeometry(0.05, 6, 6), eye, s * 0.1, 1.58, 0.28);
+      const arm = this.part(crone, new THREE.CylinderGeometry(0.06, 0.05, 1.5, 5), pale, s * 0.6, 1.2, 0.2);
+      arm.rotation.z = -s * 2.4;
+    }
+    this.tendrils = [];
+    return true;
   }
 
   think(dt) {
@@ -445,7 +631,10 @@ export class MotherOfMaws extends Enemy {
   animate(dt) {
     const t = this.animT;
     const pulse = 1 + Math.sin(t * 3) * 0.035 + (this.state === 'attack' ? this.tele * 0.1 : 0);
-    this.core.scale.set(pulse, 0.85 * (2 - pulse), 1.1 * pulse);
+    if (this.rig) {
+      this.core.scale.set(pulse, 2 - pulse, pulse);
+      this.writhe.value = t * (this.state === 'chase' && this.moving ? 1.6 : 1) + (this.state === 'attack' ? this.tele * 2 : 0);
+    } else this.core.scale.set(pulse, 0.85 * (2 - pulse), 1.1 * pulse);
     const open = this.state === 'attack' ? (this.stateT < this.atk.windup ? this.tele : Math.max(0, 1 - (this.stateT - this.atk.windup) * 2)) : 0;
     this.maw.scale.setScalar(1 + open * 0.6 + Math.sin(t * 5) * 0.05);
     for (let i = 0; i < this.mouths.length; i++) this.mouths[i].scale.setScalar(1 + Math.sin(t * 4 + i * 1.7) * 0.25 + open * 0.4);

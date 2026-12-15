@@ -108,3 +108,45 @@ h2 { font-size: clamp(30px, 6vw, 60px); letter-spacing: 8px; color: #b3170d; fon
   #buttons { transform: scale(.85); transform-origin: bottom right; }
   #stick-base { bottom: 40px; left: 100px; }
 }
+
+/* --- loading bar + skin picker (title screen) ------------------------------ */
+.loading { margin: 0 auto 14px; width: min(320px, 70vw); transition: opacity .5s; }
+.loading.done { opacity: 0; height: 0; margin: 0; overflow: hidden; }
+.load-bar { height: 6px; border: 1px solid #5c4636; background: rgba(15,6,5,.8); overflow: hidden; }
+#load-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #6b0d00, #ff4a10); box-shadow: 0 0 10px rgba(255,60,0,.6); transition: width .2s; }
+#load-label { margin-top: 6px; font-size: 11px; letter-spacing: 3px; color: #8d7c68; font-style: italic; }
+#start-btn:disabled { opacity: .45; filter: grayscale(.6); }
+.skin-wrap { margin: 4px auto 6px; }
+.skin-title { font-size: 11px; letter-spacing: 4px; color: #8d7c68; margin-bottom: 8px; }
+.skin-picker { display: flex; gap: 10px; justify-content: center; flex-wrap: nowrap; overflow-x: auto; padding: 4px 6px 8px;
+  -webkit-overflow-scrolling: touch; touch-action: pan-x; scrollbar-width: none; }
+.skin-picker::-webkit-scrollbar { display: none; }
+.skin-card { flex: 0 0 auto; width: 96px; min-height: 92px; padding: 8px 6px 7px; border: 1px solid #4a3426; border-radius: 6px;
+  background: linear-gradient(rgba(40,12,6,.75), rgba(10,3,2,.9)); color: #cdb894; display: flex; flex-direction: column;
+  align-items: center; gap: 5px; touch-action: manipulation; transition: transform .08s, border-color .2s, box-shadow .2s; position: relative; }
+.skin-card:active { transform: scale(.95); }
+.skin-card.selected { border-color: #ff6a2a; box-shadow: 0 0 16px rgba(255,70,10,.55), inset 0 0 12px rgba(255,60,0,.18); }
+.skin-card .swatch { width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgba(230,200,160,.35); box-shadow: 0 0 10px rgba(0,0,0,.9) inset; }
+.skin-card .sname { font-size: 11px; letter-spacing: 1.5px; line-height: 1.15; }
+.skin-card .slock { font-size: 9px; letter-spacing: 1px; color: #8a5a40; }
+.skin-card.locked { opacity: .55; filter: grayscale(.7); }
+.skin-card.locked .swatch::after { content: '🔒'; display: block; font-size: 18px; line-height: 40px; filter: grayscale(1); }
+.skin-desc { min-height: 16px; margin-top: 2px; font-size: 11px; font-style: italic; color: #9d8a74; letter-spacing: 1px; }
+@media (max-height: 420px) {
+  .title-wrap h1 { font-size: 40px; }
+  .tag { margin: 6px 0 8px; }
+  .skin-card { width: 82px; min-height: 76px; padding: 5px 4px; }
+  .skin-card .swatch { width: 32px; height: 32px; }
+  .skin-card.locked .swatch::after { line-height: 28px; font-size: 14px; }
+  .howto { margin-top: 8px; line-height: 1.5; }
+  .menu-btn { margin: 6px auto; padding: 10px 26px; }
+}
+@media (max-height: 420px) {
+  #title-screen { align-items: flex-start; padding-top: max(8px, env(safe-area-inset-top)); }
+  #title-screen h1 { font-size: 30px; letter-spacing: 8px; }
+  #title-screen h1 span { letter-spacing: 14px; }
+  #title-screen .kb, #title-screen .warn { display: none; }
+  .skin-title { margin-bottom: 4px; }
+}
+
+.credits { margin-top: 8px; font-size: 9px; color: #5e4a3e; letter-spacing: .5px; line-height: 1.5; max-width: 620px; margin-left: auto; margin-right: auto; }

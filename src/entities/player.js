@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { clamp, angleDiff, dampAngle, damp, smooth, yawTo, lerp } from '../utils.js';
 import { ARENA_RADIUS } from '../world/arena.js';
+import { hasModel, getModel, playClip, rotateBone } from '../engine/assets.js';
+import { getSkin, savedSkinId } from './skins.js';
 
 // Pose channels: ty torso yaw, tx torso pitch, rx/rz right arm, lx/lz left arm, jump height
 const IDLE = { ty: 0, tx: 0.08, rx: -0.85, rz: 0.55, lx: 0.15, lz: -0.2, jump: 0 };
@@ -31,7 +33,10 @@ export class Player {
     this.game = game;
     this.mesh = new THREE.Group();
     this.parts = {};
+    this.rig = null;
+    this._makeMaterials();
     this._build();
+    this.applySkin(savedSkinId());
     game.scene.add(this.mesh);
     this.pose = { ...IDLE };
     this._tip = new THREE.Vector3();
@@ -64,18 +69,33 @@ export class Player {
     this.body.position.y = 1;
     this.mesh.rotation.set(0, this.yaw, 0);
     this.mesh.visible = true;
+    if (this.rig) {
+      this.rig.mixer.stopAllAction();
+      this.rig.current = null;
+      playClip(this.rig, 'Idle_swordRight', { fade: 0 });
+    }
   }
 
   // ----------------------------------------------------------------------------
+  /** Shared materials: both the procedural fallback and the rigged model use these, so skins recolour either. */
+  _makeMaterials() {
+    const M = (o) => new THREE.MeshStandardMaterial(o);
+    this.mats = {
+      armor: M({ color: 0x3a332e, roughness: 0.42, metalness: 0.85 }),
+      trim: M({ color: 0xcbbd9c, roughness: 0.55, metalness: 0.1 }),
+      leather: M({ color: 0x2e1d14, roughness: 0.9 }),
+      steel: M({ color: 0x4a4644, roughness: 0.28, metalness: 0.95 }),
+      cape: M({ color: 0x4a0d0a, roughness: 0.95, side: THREE.DoubleSide }),
+      mail: M({ color: 0x1c1a19, roughness: 0.6, metalness: 0.7 }),   // under-suit / gauntlets
+      ember: M({ color: 0xff5a1a, emissive: 0xff3a08, emissiveIntensity: 2.2 }),
+    };
+    this.emberMat = this.mats.ember;
+    this.skinMat = this.mats.armor; // gets a red emissive tint while raging
+  }
+
   _build() {
-    const ash = new THREE.MeshStandardMaterial({ color: 0x9a928a, roughness: 0.8 });
-    const armor = new THREE.MeshStandardMaterial({ color: 0x2f2724, roughness: 0.4, metalness: 0.8 });
-    const leather = new THREE.MeshStandardMaterial({ color: 0x3a2418, roughness: 0.9 });
-    const boneMat = new THREE.MeshStandardMaterial({ color: 0xd9cdb2, roughness: 0.6 });
-    const steel = new THREE.MeshStandardMaterial({ color: 0x3c3a3a, roughness: 0.25, metalness: 0.95 });
-    this.emberMat = new THREE.MeshStandardMaterial({ color: 0xff5a1a, emissive: 0xff3a08, emissiveIntensity: 2.2 });
-    const capeMat = new THREE.MeshStandardMaterial({ color: 0x500c0a, roughness: 1, side: THREE.DoubleSide });
-    this.skinMat = ash;
+    const { armor, leather, trim, steel, mail } = this.mats;
+    const capeMat = this.mats.cape;
 
     const add = (parent, geo, mat, x, y, z) => {
       const m = new THREE.Mesh(geo, mat);
@@ -93,6 +113,7 @@ export class Player {
     const model = new THREE.Group();
     model.position.y = -1;
     body.add(model);
+    this.procModel = model;
 
     // legs
     const legs = [];
@@ -100,56 +121,42 @@ export class Player {
       const leg = new THREE.Group();
       leg.position.set(s * 0.22, 0.95, 0);
       model.add(leg);
-      add(leg, new THREE.BoxGeometry(0.3, 0.6, 0.32), leather, 0, -0.3, 0);
-      add(leg, new THREE.BoxGeometry(0.32, 0.45, 0.34), armor, 0, -0.72, 0.02);
+      add(leg, new THREE.CapsuleGeometry(0.15, 0.35, 4, 10), leather, 0, -0.3, 0);
+      add(leg, new THREE.CylinderGeometry(0.17, 0.15, 0.45, 10), armor, 0, -0.72, 0.02);
       add(leg, new THREE.BoxGeometry(0.34, 0.14, 0.46), armor, 0, -0.9, 0.08);
       legs.push(leg);
     }
     this.parts.legs = legs;
 
-    add(model, new THREE.CylinderGeometry(0.4, 0.58, 0.55, 8), leather, 0, 0.88, 0); // war kilt
+    add(model, new THREE.CylinderGeometry(0.4, 0.58, 0.55, 12), leather, 0, 0.88, 0); // war kilt
 
     const torso = new THREE.Group();
     torso.position.set(0, 1.12, 0);
     model.add(torso);
     this.parts.torso = torso;
-    add(torso, new THREE.BoxGeometry(0.92, 0.95, 0.52), ash, 0, 0.5, 0);
-    add(torso, new THREE.BoxGeometry(1.0, 0.16, 0.6), armor, 0, 0.04, 0); // belt
-    add(torso, new THREE.BoxGeometry(0.2, 0.2, 0.08), boneMat, 0, 0.05, 0.31); // skull buckle
-    // glowing ember scars across the chest
-    const scarGeo = new THREE.BoxGeometry(0.05, 0.75, 0.02);
-    const s1 = add(torso, scarGeo, this.emberMat, -0.18, 0.55, 0.265); s1.rotation.z = 0.35; s1.castShadow = false;
-    const s2 = add(torso, scarGeo, this.emberMat, 0.2, 0.5, 0.265); s2.rotation.z = -0.5; s2.castShadow = false;
-    const s3 = add(torso, new THREE.BoxGeometry(0.4, 0.04, 0.02), this.emberMat, 0, 0.78, 0.265); s3.castShadow = false;
+    const chest = add(torso, new THREE.CylinderGeometry(0.5, 0.38, 0.95, 12), armor, 0, 0.5, 0);
+    chest.scale.z = 0.62;
+    add(torso, new THREE.BoxGeometry(1.0, 0.16, 0.6), leather, 0, 0.04, 0); // belt
+    add(torso, new THREE.BoxGeometry(0.2, 0.2, 0.08), trim, 0, 0.05, 0.31); // skull buckle
+    // glowing ember runes across the breastplate
+    const scarGeo = new THREE.BoxGeometry(0.05, 0.5, 0.02);
+    const s1 = add(torso, scarGeo, this.emberMat, -0.14, 0.55, 0.31); s1.rotation.z = 0.35; s1.castShadow = false;
+    const s2 = add(torso, scarGeo, this.emberMat, 0.14, 0.55, 0.31); s2.rotation.z = -0.35; s2.castShadow = false;
 
     // pauldrons with spikes
     for (const sx of [-1, 1]) {
-      const pd = add(torso, new THREE.SphereGeometry(0.32, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), armor, sx * 0.6, 0.9, 0);
+      const pd = add(torso, new THREE.SphereGeometry(0.32, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), armor, sx * 0.6, 0.9, 0);
       pd.scale.set(1.1, 0.8, 1.1);
-      const spike = add(torso, new THREE.ConeGeometry(0.07, 0.4, 6), boneMat, sx * 0.68, 1.15, 0);
+      const spike = add(torso, new THREE.ConeGeometry(0.07, 0.4, 6), trim, sx * 0.68, 1.15, 0);
       spike.rotation.z = -sx * 0.5;
     }
 
-    // head with bone crown and horns
+    // head: a closed, horned war-helm (no face visible — only the ember eyes in the visor slit)
     const head = new THREE.Group();
     head.position.set(0, 1.08, 0.02);
     torso.add(head);
     this.parts.head = head;
-    add(head, new THREE.SphereGeometry(0.25, 14, 12), ash, 0, 0.18, 0);
-    const jaw = add(head, new THREE.BoxGeometry(0.3, 0.16, 0.26), ash, 0, 0.04, 0.05);
-    jaw.scale.set(1, 1, 1);
-    add(head, new THREE.BoxGeometry(0.32, 0.1, 0.26), new THREE.MeshStandardMaterial({ color: 0x1a120e, roughness: 1 }), 0, -0.02, 0.06); // beard
-    const crown = add(head, new THREE.SphereGeometry(0.27, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2.3), boneMat, 0, 0.22, -0.01);
-    crown.scale.set(1.05, 1, 1.05);
-    for (const sx of [-1, 1]) {
-      const horn = add(head, new THREE.ConeGeometry(0.06, 0.55, 8), boneMat, sx * 0.24, 0.48, -0.05);
-      horn.rotation.set(-0.35, 0, -sx * 0.55);
-      const eye = add(head, new THREE.SphereGeometry(0.035, 6, 6), this.emberMat, sx * 0.09, 0.2, 0.225);
-      eye.castShadow = false;
-    }
-    // red war paint stripe
-    const paint = add(head, new THREE.BoxGeometry(0.05, 0.36, 0.02), new THREE.MeshStandardMaterial({ color: 0x8a0d08, roughness: 0.6 }), 0.0, 0.18, 0.25);
-    paint.castShadow = false;
+    this._buildHelm(head, 0.18, 1);
 
     // tattered cape
     const capeGeo = new THREE.PlaneGeometry(0.95, 1.6, 4, 8);
@@ -157,18 +164,77 @@ export class Player {
     cape.rotation.x = 0.12;
     this.parts.cape = cape;
     this.capeBase = capeGeo.attributes.position.array.slice();
+    this.capeH = 1.6;
 
     // right arm + the Cinderfang — a jagged greatcleaver forged from a fallen god's tooth
     const armR = new THREE.Group();
     armR.position.set(0.62, 0.86, 0);
     torso.add(armR);
     this.parts.armR = armR;
-    add(armR, new THREE.BoxGeometry(0.24, 0.72, 0.24), ash, 0, -0.36, 0);
-    add(armR, new THREE.BoxGeometry(0.29, 0.3, 0.29), armor, 0, -0.6, 0);
-    const weapon = new THREE.Group();
+    add(armR, new THREE.CapsuleGeometry(0.12, 0.5, 4, 8), mail, 0, -0.36, 0);
+    add(armR, new THREE.CylinderGeometry(0.16, 0.14, 0.3, 8), armor, 0, -0.6, 0);
+    const weapon = this._buildWeapon();
     weapon.position.set(0, -0.8, 0);
     weapon.rotation.x = -0.25;
     armR.add(weapon);
+    this.weapon = weapon;
+
+    // left arm, wrapped in chains
+    const armL = new THREE.Group();
+    armL.position.set(-0.62, 0.86, 0);
+    torso.add(armL);
+    this.parts.armL = armL;
+    add(armL, new THREE.CapsuleGeometry(0.12, 0.5, 4, 8), mail, 0, -0.36, 0);
+    for (let i = 0; i < 3; i++) {
+      const ring = add(armL, new THREE.TorusGeometry(0.15, 0.03, 4, 10), steel, 0, -0.3 - i * 0.14, 0);
+      ring.rotation.x = Math.PI / 2;
+    }
+    add(armL, new THREE.SphereGeometry(0.14, 8, 6), armor, 0, -0.78, 0);
+  }
+
+  /** Procedural horned helm (used by the fallback model, and as horns/eyes on top of the GLB helms). */
+  _buildHelm(parent, y, k, { shell = true } = {}) {
+    const { armor, trim } = this.mats;
+    const add = (geo, mat, x, yy, z) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, yy, z);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    if (shell) {
+      const dome = add(new THREE.SphereGeometry(0.27 * k, 16, 12), armor, 0, y, 0);
+      dome.scale.set(1, 1.12, 1.05);
+      add(new THREE.CylinderGeometry(0.27 * k, 0.24 * k, 0.24 * k, 14), armor, 0, y - 0.12 * k, 0.01);
+      const crest = add(new THREE.BoxGeometry(0.05 * k, 0.12 * k, 0.5 * k), trim, 0, y + 0.27 * k, -0.02);
+      crest.rotation.x = 0.1;
+      const slit = add(new THREE.BoxGeometry(0.34 * k, 0.04 * k, 0.05 * k), new THREE.MeshBasicMaterial({ color: 0x050302 }), 0, y + 0.01 * k, 0.27 * k);
+      slit.castShadow = false;
+    }
+    // ember eyes glaring from the visor
+    for (const sx of [-1, 1]) {
+      const eye = add(new THREE.SphereGeometry(0.03 * k, 6, 6), this.emberMat, sx * 0.08 * k, y + 0.01 * k, 0.275 * k);
+      eye.castShadow = false;
+      // great curling horns
+      const hornGeo = new THREE.ConeGeometry(0.065 * k, 0.6 * k, 8);
+      hornGeo.translate(0, 0.3 * k, 0);
+      const horn = add(hornGeo, trim, sx * 0.22 * k, y + 0.1 * k, -0.02 * k);
+      horn.rotation.set(-0.45, 0, -sx * 1.05);
+      const tip = add(new THREE.ConeGeometry(0.035 * k, 0.32 * k, 6), trim, sx * 0.62 * k, y + 0.42 * k, -0.17 * k);
+      tip.rotation.set(-0.5, 0, -sx * 0.1);
+    }
+  }
+
+  _buildWeapon() {
+    const { leather, armor, steel } = this.mats;
+    const add = (parent, geo, mat, x, y, z) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const weapon = new THREE.Group();
     add(weapon, new THREE.CylinderGeometry(0.05, 0.05, 0.42, 6), leather, 0, 0.0, 0);
     add(weapon, new THREE.BoxGeometry(0.42, 0.09, 0.14), armor, 0, -0.22, 0);
     add(weapon, new THREE.BoxGeometry(0.07, 1.55, 0.3), steel, 0, -1.0, 0.05);
@@ -188,18 +254,205 @@ export class Player {
     this.bladeMid = new THREE.Object3D();
     this.bladeMid.position.set(0, -1.1, 0.1);
     weapon.add(this.bladeMid);
+    return weapon;
+  }
 
-    // left arm, wrapped in chains
-    const armL = new THREE.Group();
-    armL.position.set(-0.62, 0.86, 0);
-    torso.add(armL);
-    this.parts.armL = armL;
-    add(armL, new THREE.BoxGeometry(0.24, 0.72, 0.24), ash, 0, -0.36, 0);
-    for (let i = 0; i < 3; i++) {
-      const ring = add(armL, new THREE.TorusGeometry(0.15, 0.03, 4, 10), steel, 0, -0.3 - i * 0.14, 0);
-      ring.rotation.x = Math.PI / 2;
+  // ----------------------------------------------------------------------------
+  // Rigged model (CC0 animated knight, dressed in our own helm, pauldrons, cape and the Cinderfang)
+
+  /** Swap the procedural body for the rigged GLB if it was preloaded. Safe to call more than once. */
+  upgradeModel() {
+    if (this.rig || !hasModel('hero')) return !!this.rig;
+    const rig = getModel('hero');
+    if (!rig) return false;
+    try {
+      this._setupRig(rig);
+    } catch (e) {
+      console.warn('[player] rigged model failed, keeping the procedural one', e);
+      if (rig.root.parent) rig.root.parent.remove(rig.root);
+      this.rig = null;
+      this.procModel.visible = true;
+      return false;
     }
-    add(armL, new THREE.SphereGeometry(0.14, 8, 6), ash, 0, -0.78, 0);
+    if (this.skin) this.applySkin(this.skin.id);
+    return true;
+  }
+
+  _setupRig(rig) {
+    const B = rig.bones;
+    const need = ['Torso', 'Head', 'PalmR', 'UpperArmR', 'UpperArmL', 'Hips'];
+    for (const n of need) if (!B[n]) throw new Error('missing bone ' + n);
+    const holder = new THREE.Group();
+    holder.position.y = -1;
+    this.body.add(holder);
+    holder.add(rig.root);
+    this.rigHolder = holder;
+
+    // our materials replace the knight's flat colours
+    for (const m of rig.meshes) {
+      const src = (Array.isArray(m.material) ? m.material : [m.material]).map((x) => x.userData.srcName || x.name);
+      const mapped = src.map((n) => (/armor/i.test(n) ? this.mats.armor : /boot/i.test(n) ? this.mats.leather : this.mats.mail));
+      m.material = mapped.length === 1 ? mapped[0] : mapped;
+    }
+    // more heroic proportions: the source rig has a large head and hands
+    this.boneScale = [[B.Head, 0.6], [B.PalmR, 0.72], [B.PalmL, 0.72]].filter(([b]) => b);
+    for (const [b, s] of this.boneScale) b.scale.setScalar(s);
+    this.mesh.updateMatrixWorld(true);
+
+    const space = rig.root;
+    const socket = (bone) => {
+      const s = new THREE.Object3D();
+      const qs = new THREE.Quaternion(), qb = new THREE.Quaternion();
+      space.getWorldQuaternion(qs);
+      bone.getWorldQuaternion(qb);
+      s.quaternion.copy(qb.invert().multiply(qs));
+      const ws = new THREE.Vector3(); bone.getWorldScale(ws);
+      const ss = new THREE.Vector3(); space.parent.getWorldScale(ss);
+      s.scale.setScalar(ss.x / ws.x);
+      bone.add(s);
+      return s;
+    };
+    const posIn = (obj) => space.worldToLocal(obj.getWorldPosition(new THREE.Vector3()));
+    const rel = (a, b) => posIn(a).sub(posIn(b));
+
+    // helm with horns and ember eyes
+    const headTop = B.Head.children.find((c) => /end/i.test(c.name));
+    const hs = socket(B.Head);
+    const headLen = headTop ? rel(headTop, B.Head).length() : 0.3;
+    const helmC = headTop ? rel(headTop, B.Head).multiplyScalar(0.48) : new THREE.Vector3(0, 0.14, 0);
+    this.helmSocket = hs;
+    this.helmCenter = helmC;
+    this.helmSize = headLen;
+    const horns = new THREE.Group();
+    horns.position.copy(helmC);
+    hs.add(horns);
+    const hk = headLen / 0.5;
+    this._buildHelm(horns, 0.02 * hk, hk * 1.08, { shell: false });
+    this.hornGroup = horns;
+
+    // pauldrons
+    const { armor, trim, cape: capeMat, leather } = this.mats;
+    for (const [bone, sx] of [[B.UpperArmR, -1], [B.UpperArmL, 1]]) {
+      const ps = socket(bone);
+      const pd = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), armor);
+      pd.scale.set(1.1, 0.85, 1.15);
+      pd.position.set(sx * 0.02, 0.04, 0);
+      pd.rotation.z = sx * 0.35;
+      pd.castShadow = true;
+      ps.add(pd);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.22, 6), trim);
+      spike.position.set(sx * 0.07, 0.17, 0);
+      spike.rotation.z = sx * 0.45;
+      ps.add(spike);
+    }
+    // belt + skull buckle + leather tassets
+    const hips = socket(B.Hips);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 6, 20), leather);
+    belt.rotation.x = Math.PI / 2;
+    belt.scale.set(1.05, 0.8, 1);
+    belt.position.y = 0.08;
+    hips.add(belt);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.03), trim);
+    buckle.position.set(0, 0.08, 0.17);
+    hips.add(buckle);
+    const kilt = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.29, 0.34, 12, 1, true), leather);
+    kilt.material = leather;
+    kilt.position.y = -0.08;
+    kilt.scale.z = 0.85;
+    hips.add(kilt);
+
+    // tattered cape hanging from the shoulders
+    const torsoS = socket(B.Torso);
+    const neck = B.Neck || B.Head;
+    const capeTop = rel(neck, B.Torso);
+    const capeGeo = new THREE.PlaneGeometry(0.62, 1.15, 4, 8);
+    capeGeo.translate(0, -0.575, 0);
+    const cape = new THREE.Mesh(capeGeo, capeMat);
+    cape.position.set(capeTop.x, capeTop.y - 0.04, capeTop.z - 0.13);
+    cape.rotation.x = 0.08;
+    cape.castShadow = true;
+    torsoS.add(cape);
+    this.rigCape = cape;
+    this.rigCapeBase = capeGeo.attributes.position.array.slice();
+
+    // the Cinderfang in the right fist
+    const ws = new THREE.Vector3(); B.PalmR.getWorldScale(ws);
+    const wSock = new THREE.Object3D();
+    wSock.rotation.set(0, 0, -Math.PI / 2);
+    wSock.scale.setScalar(1 / ws.x);
+    B.PalmR.add(wSock);
+    const grip = new THREE.Group();
+    grip.position.set(0, -0.06, 0);
+    grip.rotation.set(0, Math.PI / 2, 0);
+    grip.scale.setScalar(0.66);
+    wSock.add(grip);
+    // move the procedural weapon (and its tip markers) into the fist
+    this.weapon.parent.remove(this.weapon);
+    this.weapon.position.set(0, 0.16, 0);
+    this.weapon.rotation.set(0, 0, 0);
+    grip.add(this.weapon);
+
+    this.procModel.visible = false;
+    this.rig = rig;
+    this.rigBase = null;
+    rig.mixer.timeScale = 1;
+    playClip(rig, 'Idle_swordRight', { fade: 0 });
+    rig.mixer.update(0);
+  }
+
+  /** Attach one of the GLB helms (or the procedural one) according to the skin. */
+  _setHelm(key) {
+    if (!this.rig) return;
+    if (this.helmMesh) { this.helmMesh.parent.remove(this.helmMesh); this.helmMesh = null; }
+    let helm = getModel(key, { cloneMaterials: false })?.root;
+    if (helm) {
+      helm.traverse((o) => {
+        if (o.isMesh) {
+          const n = o.material.name || '';
+          o.material = /dark/i.test(n) || /_2$|_3$/.test(o.name) ? this.mats.trim : this.mats.armor;
+          o.castShadow = true;
+        }
+      });
+      // GLB helms are not height-normalised: fit to the head
+      const box = new THREE.Box3().setFromObject(helm);
+      const size = box.getSize(new THREE.Vector3());
+      const k = (this.helmSize * 1.25) / size.y;
+      helm.scale.setScalar(k);
+      const c = box.getCenter(new THREE.Vector3()).multiplyScalar(k);
+      const g = new THREE.Group();
+      helm.position.sub(c);
+      g.add(helm);
+      g.position.copy(this.helmCenter);
+      helm = g;
+    } else {
+      helm = new THREE.Group();
+      helm.position.copy(this.helmCenter);
+      this._buildHelm(helm, 0, this.helmSize / 0.5);
+    }
+    this.helmSocket.add(helm);
+    this.helmMesh = helm;
+  }
+
+  /** Recolour armour, trim, cape, ember glow and weapon; swap the helm. */
+  applySkin(id) {
+    const s = getSkin(id);
+    this.skin = s;
+    const M = this.mats;
+    const set = (m, o) => {
+      if (!o) return;
+      m.color.setHex(o.color);
+      if (o.metalness !== undefined) m.metalness = o.metalness;
+      if (o.roughness !== undefined) m.roughness = o.roughness;
+    };
+    set(M.armor, s.armor);
+    set(M.trim, s.trim);
+    set(M.leather, s.leather);
+    set(M.steel, s.steel);
+    M.cape.color.setHex(s.cape.color);
+    M.ember.color.setHex(s.ember);
+    M.ember.emissive.setHex(s.ember);
+    M.mail.color.copy(M.armor.color).multiplyScalar(0.45);
+    this._setHelm(s.helm);
   }
 
   // ----------------------------------------------------------------------------
@@ -337,6 +590,10 @@ export class Player {
       this.pos.x *= k; this.pos.z *= k;
     }
 
+    if (this.state === 'move') {
+      this._stepDist = (this._stepDist || 0) + speed * dt;
+      if (this._stepDist > 1.9) { this._stepDist = 0; this.game.audio.footstep?.(false); }
+    }
     this.moveAmt = damp(this.moveAmt, speed / 7.2, 10, dt);
     this.mesh.rotation.y = this.yaw;
     this._animate(dt);
@@ -387,6 +644,7 @@ export class Player {
 
   _slamHit() {
     const g = this.game;
+    g.audio.footstep?.(true);
     const fx = this.pos.x + Math.sin(this.yaw) * 1.6, fz = this.pos.z + Math.cos(this.yaw) * 1.6;
     const center = new THREE.Vector3(fx, 0.2, fz);
     g.onPlayerSlam(center, HEAVY.radius);
@@ -430,6 +688,7 @@ export class Player {
 
   // ----------------------------------------------------------------------------
   _animate(dt) {
+    if (this.rig) { this._animateRig(dt); return; }
     const P = this.parts;
     const pose = this.pose;
     const t = this.game.time;
@@ -487,7 +746,81 @@ export class Player {
     this.skinMat.emissive.setRGB(this.raging > 0 ? 0.35 : 0, 0, 0);
   }
 
+  _tickRig(dt) {
+    this.rig.mixer.update(dt);
+    for (const [b, sc] of this.boneScale) b.scale.setScalar(sc);
+  }
+
+  _flutterCape(mesh, base, h, walk, t) {
+    const arr = mesh.geometry.attributes.position.array;
+    for (let i = 0; i < arr.length; i += 3) {
+      const y = base[i + 1];
+      const down = Math.min(1, Math.max(0, -y / h)); // 0 at the shoulders, 1 at the hem
+      arr[i + 2] = base[i + 2] - down * (0.12 + walk * 0.45) * h + Math.sin(t * 6 + base[i] * 4 + y * 4) * 0.05 * down;
+    }
+    mesh.geometry.attributes.position.needsUpdate = true;
+  }
+
+  /** Clip-driven animation for the rigged model, with the combo poses layered on top as bone offsets. */
+  _animateRig(dt) {
+    const rig = this.rig, B = rig.bones;
+    const t = this.game.time;
+    const st = this.state;
+    let base = 'Idle_swordRight', ts = 1, loop = true, restart = false;
+    if (st === 'move') {
+      if (this.moveAmt > 0.55) { base = 'Run_swordRight'; ts = 0.75 + this.moveAmt * 0.45; }
+      else { base = 'Walking'; ts = 0.8 + this.moveAmt; }
+    } else if (st === 'dodge') {
+      base = 'Roll_sword'; ts = (rig.clips.Roll_sword?.duration || 1.25) / 0.5; loop = false;
+      restart = this.stateT < dt * 1.5;
+    } else if (st === 'heavy') {
+      base = 'swordAttackJump'; ts = (rig.clips.swordAttackJump?.duration || 1.17) / HEAVY.dur; loop = false;
+      restart = this.stateT < dt * 1.5;
+    } else if (st === 'attack' && this.atk.finisher) {
+      base = 'swordAttackJump'; ts = (rig.clips.swordAttackJump?.duration || 1.17) / this.atk.dur; loop = false;
+      restart = this.stateT < dt * 1.5;
+    }
+    playClip(rig, base, { fade: st === 'attack' || st === 'heavy' || st === 'dodge' ? 0.06 : 0.18, loop, timeScale: ts, restart });
+    this._tickRig(dt);
+
+    // combo swings: offsets from the neutral pose, applied on top of the clip
+    const pose = this.pose;
+    const target = st === 'attack' && !this.atk.finisher ? samplePose(this.atk.keys, this.stateT / this.atk.dur, {}) : IDLE;
+    const snap = st === 'attack';
+    for (const k in IDLE) pose[k] = snap ? target[k] : damp(pose[k], target[k], 14, dt);
+    const space = rig.root;
+    const dy = pose.ty - IDLE.ty, dx = pose.tx - IDLE.tx;
+    if (Math.abs(dy) + Math.abs(dx) > 1e-3) {
+      rotateBone(B.Torso, space, 0, 1, 0, dy * 0.7);
+      rotateBone(B.Torso, space, 1, 0, 0, dx * 0.8);
+      rotateBone(B.UpperArmR, space, 1, 0, 0, (pose.rx - IDLE.rx) * 0.9);
+      rotateBone(B.UpperArmR, space, 0, 0, 1, -(pose.rz - IDLE.rz) * 0.9);
+      rotateBone(B.UpperArmL, space, 1, 0, 0, (pose.lx - IDLE.lx) * 0.6);
+    }
+
+    // body: hurt flinch and the leap of the heavy slam come from the old pose channels
+    let bodyY = 1;
+    if (st === 'heavy') {
+      const hp = samplePose(HEAVY.keys, Math.min(1, this.stateT / HEAVY.dur), {});
+      bodyY += hp.jump * 0.5;
+    }
+    if (st === 'hurt') this.body.rotation.x = -0.3 * Math.max(0, 1 - this.stateT / 0.3);
+    else this.body.rotation.x = 0;
+    if (st === 'dodge') this.mesh.rotation.y = this.dodgeYaw;
+    this.body.position.y = bodyY;
+
+    this._flutterCape(this.rigCape, this.rigCapeBase, 1.15, this.moveAmt, t);
+    this.emberMat.emissiveIntensity = this.raging > 0 ? 5 + Math.sin(t * 30) * 2 : 2.2;
+    this.skinMat.emissive.setRGB(this.raging > 0 ? 0.35 : 0, 0, 0);
+  }
+
   _updateDeath(dt) {
+    if (this.rig) {
+      playClip(this.rig, 'Death', { loop: false, fade: 0.15 });
+      this._tickRig(dt);
+      this._flutterCape(this.rigCape, this.rigCapeBase, 1.15, 0, this.game.time);
+      return;
+    }
     const p = Math.min(1, this.stateT / 1.4);
     this.body.rotation.x = -smooth(p) * 1.45;
     this.body.position.y = 1 - smooth(p) * 0.65;

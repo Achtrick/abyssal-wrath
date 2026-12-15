@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { angleDiff, dampAngle, rand, clamp } from '../utils.js';
 import { ARENA_RADIUS } from '../world/arena.js';
+import { getModel, playClip, rotateBone, alignedSocket, posIn, horrorize } from '../engine/assets.js';
 
 /**
  * Base enemy: spawning (rising out of the ground), chasing, telegraphed attacks,
@@ -20,6 +21,7 @@ export class Enemy {
     this.riseTime = cfg.riseTime ?? 1.1;
     this.bodyMats = [];
     this.eyeMats = [];
+    this.rig = null;
     this.mesh = new THREE.Group();
     this.model = new THREE.Group();
     this.mesh.add(this.model);
@@ -57,6 +59,52 @@ export class Enemy {
     const m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2 });
     this.eyeMats.push(m);
     return m;
+  }
+
+  /**
+   * Load a rigged/static GLB into this.model (see engine/assets.js). Returns the rig, or null if the
+   * model is unavailable, in which case the subclass builds its procedural fallback.
+   * The rig's materials join bodyMats so the hit-flash and attack telegraph glow keep working.
+   */
+  useRig(name, look = {}) {
+    const rig = getModel(name);
+    if (!rig) return null;
+    this.rig = rig;
+    (look.parent || this.model).add(rig.root);
+    for (const m of rig.materials) {
+      if (look.desat !== undefined || look.tint !== undefined || look.rim !== undefined) horrorize(m, look);
+      if (look.roughness !== undefined) m.roughness = look.roughness;
+      if (look.metalness !== undefined) m.metalness = look.metalness;
+      if (!m.emissive) m.emissive = new THREE.Color(0);
+      // the hit-flash / telegraph glow is modulated by the albedo so the sculpt stays readable
+      if (m.map && !m.emissiveMap) { m.emissiveMap = m.map; m.needsUpdate = true; }
+      this.bodyMats.push(m);
+    }
+    return rig;
+  }
+
+  /** Attach `obj` to a bone, placed in metres in the model frame relative to the bone's origin. */
+  attachToBone(boneName, obj, offset = null) {
+    const bone = this.rig?.bones[boneName];
+    if (!bone) return null;
+    const s = alignedSocket(bone, this.rig.root);
+    if (offset) obj.position.copy(offset);
+    s.add(obj);
+    return s;
+  }
+
+  /** Where a bone is, in the rig's model frame (metres). */
+  bonePos(boneName) {
+    const b = this.rig?.bones[boneName];
+    return b ? posIn(this.rig.root, b) : null;
+  }
+
+  clip(name, opts) { return playClip(this.rig, name, opts); }
+
+  /** Rotate a bone around an axis of the model frame (x: left, y: up, z: forward) on top of the clip. */
+  bend(boneName, ax, ay, az, angle) {
+    const b = this.rig?.bones[boneName];
+    if (b) rotateBone(b, this.rig.root, ax, ay, az, angle);
   }
 
   part(parent, geo, mat, x = 0, y = 0, z = 0) {
@@ -150,6 +198,7 @@ export class Enemy {
     if (r > max) { this.pos.x *= max / r; this.pos.z *= max / r; }
 
     this.mesh.rotation.y = this.yaw;
+    if (this.rig?.mixer) this.rig.mixer.update(this.state === 'dying' && !this.keepAnimWhenDying ? 0 : dt);
     this.animate(dt);
     this._applyVisuals();
   }
@@ -159,8 +208,9 @@ export class Enemy {
   }
 
   _applyVisuals() {
-    const f = this.flash, t = this.tele;
-    for (const m of this.bodyMats) m.emissive.setRGB(f + t * 0.5, f * 0.9, f * 0.85);
+    // textured GLB materials need a gentler glow than the flat procedural ones
+    const f = this.flash * (this.rig ? 1.1 : 1), t = this.tele * (this.rig ? 0.9 : 0.5);
+    for (const m of this.bodyMats) m.emissive.setRGB(f + t, f * 0.9, f * 0.85);
     for (const m of this.eyeMats) m.emissiveIntensity = 2 + t * 6 + (this.state === 'dying' ? -2 : 0);
   }
 
@@ -203,10 +253,12 @@ export class Enemy {
 
   dispose() {
     this.game.scene.remove(this.mesh);
+    if (this.rig?.mixer) { this.rig.mixer.stopAllAction(); this.rig.mixer.uncacheRoot(this.rig.mixer.getRoot()); }
     this.mesh.traverse((o) => {
       if (o.isMesh) {
-        o.geometry.dispose();
-        (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+        // GLB geometry/materials are shared by every clone: only dispose what this enemy owns
+        if (!o.geometry.userData.shared) o.geometry.dispose();
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { if (!m.userData.shared) m.dispose(); });
       }
     });
   }

@@ -49,7 +49,15 @@
     <div class="title-wrap">
       <h1>ABYSSAL<br/><span>WRATH</span></h1>
       <p class="tag">The gods are dead. Something worse ate them.</p>
-      <button id="start-btn" class="menu-btn">DESCEND</button>
+      <div id="loading" class="loading" aria-live="polite">
+        <div class="load-bar"><div id="load-fill"></div></div>
+        <p id="load-label">Summoning the damned…</p>
+      </div>
+      <div id="skin-wrap" class="skin-wrap">
+        <p class="skin-title">ARMOUR OF THE ASHBORN</p>
+        <div id="skin-picker" class="skin-picker" role="radiogroup" aria-label="Choose your armour"></div>
+      </div>
+      <button id="start-btn" class="menu-btn" disabled>DESCEND</button>
       <p class="best" id="best-label"></p>
       <div class="howto">
         <p><b>Left thumb</b> — move &nbsp;·&nbsp; <b>Right drag</b> — turn camera</p>
@@ -57,6 +65,7 @@
         <p class="kb">Keyboard: WASD · J strike · K cleave · Space evade · L wrath · Q/E camera · Esc pause</p>
       </div>
       <p class="warn">Headphones recommended. Contains blood, gore and intense horror.</p>
+      <p class="credits">Music: "Ossuary 6 - Air", "The Descent" and "Final Battle of the Dark Wizards" by Kevin MacLeod (incompetech.com), licensed under CC BY 4.0 (creativecommons.org/licenses/by/4.0). Models, textures and sound effects: CC0 by Quaternius, Grab3D, Poly Haven, Kenney and others (see CREDITS.md).</p>
     </div>
   </div>
 

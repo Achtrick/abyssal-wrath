@@ -6,6 +6,8 @@ import { Arena, ARENA_RADIUS } from '../world/arena.js';
 import { Player } from '../entities/player.js';
 import { Waves } from './waves.js';
 import { HUD } from '../ui/hud.js';
+import { PostFX, detectQuality } from '../engine/postfx.js';
+import { CameraRig } from './camera.js';
 import { damp, rand, pick, roman } from '../utils.js';
 
 const DEATH_QUOTES = [
@@ -19,29 +21,35 @@ const DEATH_QUOTES = [
 export class Game {
   constructor(container) {
     this.container = container;
-    const isMobile = matchMedia('(pointer: coarse)').matches;
-    this.renderer = new THREE.WebGLRenderer({ antialias: !isMobile || devicePixelRatio < 2, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, isMobile ? 1.75 : 2));
+    // Quality tier: phones get a lighter pipeline (see engine/postfx.js)
+    this.quality = detectQuality();
+    // MSAA happens in the post-processing target, so the default framebuffer needs none.
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.renderer.setPixelRatio(this.quality.pixelRatio);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.35;
+    this.renderer.toneMappingExposure = 1.45;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 300);
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 320);
     this.camYaw = Math.PI;
-    this.camDist = 10;
-    this.camHeight = 7;
-    this.camTarget = new THREE.Vector3();
     this.trauma = 0;
     this.rumble = 0;
 
     this.audio = new Audio();
     this.input = new Input();
     this.hud = new HUD();
-    this.arena = new Arena(this.scene);
+    this.arena = new Arena(this.scene, { renderer: this.renderer, quality: this.quality });
+    {
+      const strike = this.arena.lightning.bind(this.arena);
+      this.arena.lightning = (k = 1) => { strike(k); if (k >= 0.6) this.audio.thunder?.(Math.min(1, k)); };
+    }
+    this.world = this.arena;
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, this.quality);
+    this.camRig = new CameraRig(this);
 
     this.fx = {
       blood: new Particles(this.scene, { max: 900, size: 0.22, gravity: -16, stick: true, drag: 0.6 }),
@@ -83,10 +91,10 @@ export class Game {
 
   _resize() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.setSize(w, h);
+    if (this.postfx) this.postfx.setSize(w, h); else this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     // Portrait screens need a wider view.
-    this.camera.fov = w < h ? 70 : 55;
+    this.camera.fov = w < h ? 72 : 58;
     this.camera.updateProjectionMatrix();
   }
 
@@ -99,6 +107,7 @@ export class Game {
     this.kills = 0;
     this.time = 0;
     this.camYaw = Math.PI;
+    this.camRig.reset();
     this.state = 'playing';
     this.input.enabled = true;
     this.hud.show(true);
@@ -108,6 +117,7 @@ export class Game {
   }
 
   clearWorld() {
+    this.audio.setBoss?.(false);
     for (const e of this.enemies) e.dispose();
     this.enemies = [];
     for (const p of this.projectiles) this._disposeObj(p.mesh);
@@ -356,7 +366,12 @@ export class Game {
       this.fx.embers.update(dt);
     }
     this._updateCamera(dt);
-    this.renderer.render(this.scene, this.camera);
+    const pl = this.player;
+    this.postfx.render(dt, {
+      dread: this.dread,
+      rage: pl.raging > 0 ? 1 : 0,
+      hurt: this.state === 'playing' && !pl.dead ? Math.max(0, 1 - pl.hp / pl.maxHp / 0.3) : 0,
+    });
   }
 
   _simulate(dt) {
@@ -366,6 +381,10 @@ export class Game {
 
     for (const e of this.enemies) e.update(dt);
     this._separate();
+    // static world obstacles (pillars, rocks, walls, lava) push everyone out
+    const world = this.arena;
+    if (!pl.dead) world.resolveCollision(pl.pos, 0.45);
+    for (const e of this.enemies) if (!e.dead && e.state !== 'spawn') world.resolveCollision(e.pos, e.radius);
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       if (this.enemies[i].remove) { this.enemies[i].dispose(); this.enemies.splice(i, 1); }
     }
@@ -432,7 +451,7 @@ export class Game {
       const pos = p.mesh.position;
       p.mesh.scale.setScalar(p.radius * (1 + Math.sin(this.time * 30 + i) * 0.15));
       if (Math.random() < 0.7) this.fx.souls.emit(pos, 1, { speed: 0.4, up: 0, color: p.color, life: 0.4, spread: 0.2 });
-      let dead = p.life <= 0 || pos.y < 0.1 || Math.hypot(pos.x, pos.z) > ARENA_RADIUS + 4;
+      let dead = p.life <= 0 || pos.y < 0.1 || Math.hypot(pos.x, pos.z) > ARENA_RADIUS + 4 || this.arena.blocksPoint(pos.x, pos.z, pos.y);
       if (!dead && !pl.dead && Math.hypot(pos.x - pl.pos.x, pos.z - pl.pos.z) < p.radius + 0.5 && pos.y < 2.6) {
         if (pl.takeDamage(p.dmg, pos.x - p.vel.x, pos.z - p.vel.z, 5)) dead = true;
       }
@@ -476,38 +495,8 @@ export class Game {
     }
   }
 
+  /** Cinematic third-person camera: see game/camera.js. */
   _updateCamera(dt) {
-    const pl = this.player;
-    if (this.state === 'playing') this.camYaw += this.input.getCamDelta(dt);
-    const bossNear = this.boss && !this.boss.dead;
-    const wantDist = bossNear ? 14 : 10.5;
-    const wantH = bossNear ? 9.5 : 7;
-    this.camDist = damp(this.camDist, wantDist, 2, dt);
-    this.camHeight = damp(this.camHeight, wantH, 2, dt);
-
-    const target = new THREE.Vector3(pl.pos.x, 1.4, pl.pos.z);
-    if (bossNear) {
-      // pull the framing slightly toward the boss so both are visible
-      target.lerp(new THREE.Vector3(this.boss.pos.x, 2.5, this.boss.pos.z), 0.25);
-    }
-    this.camTarget.lerp(target, 1 - Math.exp(-10 * dt));
-    if (this.state === 'title') this.camTarget.set(0, 2, 0);
-
-    const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
-    const cam = this.camera;
-    const dist = this.state === 'title' ? 16 : this.camDist;
-    const height = this.state === 'title' ? 5 : this.camHeight;
-    cam.position.set(this.camTarget.x - fx * dist, this.camTarget.y + height, this.camTarget.z - fz * dist);
-
-    // trauma-based screen shake (+ continuous rumble during boss reveals)
-    if (this.rumble > 0) { this.rumble -= dt; this.trauma = Math.max(this.trauma, 0.45); }
-    this.trauma = Math.max(0, this.trauma - dt * 1.6);
-    const s = this.trauma * this.trauma;
-    const t = performance.now() / 1000;
-    cam.position.x += Math.sin(t * 61) * s * 0.6;
-    cam.position.y += Math.sin(t * 47 + 1) * s * 0.5;
-    cam.position.z += Math.sin(t * 53 + 2) * s * 0.6;
-    cam.lookAt(this.camTarget.x, this.camTarget.y + 0.5, this.camTarget.z);
-    cam.rotateZ(Math.sin(t * 37) * s * 0.04);
+    this.camRig.update(dt);
   }
 }

@@ -6,8 +6,13 @@ A dark-fantasy **horror action game** for **iOS and Android**. You are **Varn th
 trapped in a blood-soaked ritual circle beneath a red moon. Wave after wave of nightmares claw their way out of
 the ground, and every fifth wave a colossal abomination rises to devour you.
 
-Everything is generated in code: the 3D models, the arena, the particle gore and the whole soundscape
-(drones, whispers, heartbeats, roars). There are **no asset files**.
+The world is a large, explorable wasteland of zones: a ritual circle, a ruined temple, a bone field, a dead
+forest and lava pools. It uses free CC0 PBR textures, rigged and animated character models, real recorded sound
+effects, adaptive horror music and cinematic post-processing. Everything falls back to procedural models and
+synthesized audio if an asset fails to load. See [CREDITS.md](CREDITS.md) for every asset's source and license.
+
+**New:** a 5-skin picker on the title screen (Ashborn, Bloodsworn, Bone King, Voidwalker and Frostbitten),
+unlocked by reaching deeper waves.
 
 ## Features
 

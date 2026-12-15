@@ -2,6 +2,8 @@ import './style.css';
 import { Capacitor } from '@capacitor/core';
 import { Game } from './game/game.js';
 import { roman } from './utils.js';
+import { preloadAssets } from './engine/assets.js';
+import { SKINS, getSkin, isUnlocked, bestWave, savedSkinId, saveSkinId } from './entities/skins.js';
 
 const $ = (id) => document.getElementById(id);
 const game = new Game($('game'));
@@ -12,11 +14,61 @@ const showScreen = (name) => {
   for (const [k, el] of Object.entries(screens)) el.classList.toggle('hidden', k !== name);
 };
 
+// --- skin picker -------------------------------------------------------------
+let selectedSkin = savedSkinId();
+function renderSkins() {
+  const best = bestWave();
+  const wrap = $('skin-picker');
+  wrap.innerHTML = '';
+  for (const s of SKINS) {
+    const open = isUnlocked(s, best);
+    const b = document.createElement('button');
+    b.className = 'skin-card' + (s.id === selectedSkin ? ' selected' : '') + (open ? '' : ' locked');
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', s.id === selectedSkin ? 'true' : 'false');
+    b.dataset.skin = s.id;
+    b.innerHTML = `<span class="swatch" style="background: radial-gradient(circle at 35% 30%, ${s.swatch[1]} 0 18%, ${s.swatch[0]} 48%, #000 100%)"></span>`
+      + `<span class="sname">${s.name}</span>`
+      + (open ? '' : `<span class="slock">Reach Wave ${roman(s.unlockWave)}</span>`);
+    b.addEventListener('click', () => {
+      if (!isUnlocked(s)) { $('skin-desc').textContent = `Locked: survive to Wave ${roman(s.unlockWave)}`; return; }
+      selectedSkin = s.id;
+      saveSkinId(s.id);
+      game.player.applySkin(s.id);
+      renderSkins();
+    });
+    wrap.appendChild(b);
+  }
+  let desc = $('skin-desc');
+  if (!desc) {
+    desc = document.createElement('p');
+    desc.id = 'skin-desc';
+    desc.className = 'skin-desc';
+    wrap.after(desc);
+  }
+  desc.textContent = getSkin(selectedSkin).desc;
+}
+
 function refreshBest() {
   const best = +(localStorage.getItem('aw-best') || 0);
   $('best-label').textContent = best ? `Deepest descent: Wave ${roman(best)}` : '';
+  selectedSkin = savedSkinId();
+  renderSkins();
 }
 refreshBest();
+game.player.applySkin(selectedSkin);
+
+// --- preload the character models before the first descent --------------------
+let ready = false;
+const assetsReady = preloadAssets((f) => {
+  $('load-fill').style.width = `${Math.round(f * 100)}%`;
+}).then(() => {
+  game.player.upgradeModel();
+  game.player.applySkin(selectedSkin);
+  ready = true;
+  $('loading').classList.add('done');
+  $('start-btn').disabled = false;
+});
 
 async function lockLandscape() {
   if (!Capacitor.isNativePlatform()) return;
@@ -27,7 +79,11 @@ async function lockLandscape() {
 }
 lockLandscape();
 
-function begin() {
+async function begin() {
+  game.audio.init(); // must run inside the user gesture for iOS
+  game.audio.uiClick?.();
+  if (!ready) await assetsReady;
+  game.player.applySkin(selectedSkin);
   showScreen(null);
   game.start();
 }
@@ -41,6 +97,7 @@ const togglePause = () => {
 };
 game.input.onPause = togglePause;
 $('resume-btn').addEventListener('click', togglePause);
+for (const id of ['resume-btn', 'mute-btn', 'quit-btn', 'pause-btn']) $(id).addEventListener('pointerdown', () => game.audio.uiClick?.());
 $('mute-btn').addEventListener('click', () => {
   game.audio.setMuted(!game.audio.muted);
   $('mute-btn').textContent = `SOUND: ${game.audio.muted ? 'OFF' : 'ON'}`;
